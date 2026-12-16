@@ -2946,6 +2946,53 @@ describe("首次使用引导（空状态）", () => {
     expect(await screen.findByText("timer")).toBeInTheDocument();
   });
 
+  it("桌面端打开安装插件：目标为官方桌面端版本，不沿用记住的 CLI 环境", async () => {
+    const profilesDir = "C:\\Users\\test\\.dsh\\profiles";
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    // 模拟之前在 CLI / Web 工作区选过普通环境与 web profile
+    localStorage.setItem("dshpm-sel-env", "global");
+    localStorage.setItem("dshpm-sel-profile", "web");
+    localStorage.setItem("dshpm-sel-profile-dir", profilesDir);
+    withOverrides({
+      get_official_desktop_status_cmd: () =>
+        Promise.resolve({
+          running: true,
+          pid: 24816,
+          exePath: "C:\\Program Files\\DeepSeek Harness\\DeepSeek Harness.exe",
+          version: "0.2.2-rc.5",
+        }),
+      list_all_profiles: () =>
+        Promise.resolve([
+          { name: "desktop", profilesDir, path: `${profilesDir}\\desktop`, pluginCount: 2, dataSize: 1024, modified: "2026-10-10", hasPatch: true, hasLock: true, hasPackage: true },
+          { name: "web", profilesDir, path: `${profilesDir}\\web`, pluginCount: 1, dataSize: 1024, modified: "2026-10-10", hasPatch: true, hasLock: false, hasPackage: true },
+        ]),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("v0.2.2-rc.5")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("安装插件"));
+    expect(await screen.findByText("安装插件到 desktop")).toBeInTheDocument();
+    expect(screen.getByText("目标 官方桌面端（v0.2.2-rc.5）")).toBeInTheDocument();
+    expect(screen.getByText("× desktop")).toBeInTheDocument();
+    expect(screen.queryByText(/dsh 0\.1\.0-rc\.7/)).not.toBeInTheDocument();
+    expect(screen.queryByText("× web")).not.toBeInTheDocument();
+
+    // 真正提交安装时也必须走桌面端哨兵环境，而不是记住的 CLI 环境
+    await user.click(screen.getByRole("tab", { name: "自定义源" }));
+    await user.type(screen.getByPlaceholderText(/如：dshmarket/), "dsh-demo-plugin");
+    await user.click(screen.getByRole("button", { name: "安装到 官方桌面端 × desktop" }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("install_plugin_cmd", {
+        envId: "__desktop__",
+        profile: "desktop",
+        profilesDirStr: profilesDir,
+        spec: "dsh-demo-plugin",
+      });
+    });
+  });
+
   it("环境与 Profile 均就绪：不再显示首跑指引", async () => {
     render(<App />);
     await waitFor(() => {

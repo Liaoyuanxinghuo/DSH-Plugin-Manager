@@ -385,7 +385,11 @@ export default function ComplementDialog({ env, profile, profilesDir, profiles, 
           <button className="btn tiny" onClick={onClose}>✕</button>
         </div>
         <div className="install-target">
-          <span className="tag bundle">目标 {env.name}（dsh {env.version}）</span>
+          <span className="tag bundle">
+            {env.id === "__desktop__"
+              ? `目标 官方桌面端${env.version && env.version !== "—" ? `（v${env.version}）` : ""}`
+              : `目标 ${env.name}（dsh ${env.version}）`}
+          </span>
           <span className="tag">× {profile}</span>
           <span className="install-target-src" title="该 profile 所在的 profiles 目录">{profilesDir}</span>
         </div>

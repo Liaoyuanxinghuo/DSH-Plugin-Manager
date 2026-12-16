@@ -1898,6 +1898,11 @@ export default function App() {
 
   // 无 profile 持续 10s：同时出现「初始化」按钮 + 横幅（点叉只关横幅；有 profile 后一起消失）
   useEffect(() => {
+    if (isDesktopProfile) {
+      setShowInitHint(false);
+      setShowInitBtn(false);
+      return;
+    }
     if (envs.length > 0 && profiles.length === 0) {
       const t = setTimeout(() => {
         setShowInitHint(true);
@@ -1907,7 +1912,7 @@ export default function App() {
     }
     setShowInitHint(false);
     setShowInitBtn(false);
-  }, [envs.length, profiles.length]);
+  }, [envs.length, profiles.length, isDesktopProfile]);
 
   // 初始化便携环境（Node LTS + pnpm + 便携 Git 到 %AppData%\dsh-plugin-manager\runtime）
   // 通过 install-log 事件流显示进度，避免看起来像卡死
@@ -2130,8 +2135,11 @@ export default function App() {
   // 板块帮助弹窗（"DSH 环境" / "Profiles" 的问号按钮）
   const [helpTopic, setHelpTopic] = useState<"envs" | "profiles" | null>(null);
 
-  const selectedEnvObj =
-    envs.find((e) => e.id === selectedEnv) ?? (isDesktopProfile ? DESKTOP_PSEUDO_ENV : null);
+  // 官方桌面端工作区固定使用桌面端哨兵环境（不能误用之前在 CLI / Web 工作区选中的普通环境），
+  // 并带上官方桌面客户端当前版本，供安装对话框展示目标与做兼容性预检。
+  const selectedEnvObj: DshEnv | null = isDesktopProfile
+    ? { ...DESKTOP_PSEUDO_ENV, version: officialDesktopStatus?.version || "—" }
+    : envs.find((e) => e.id === selectedEnv) ?? null;
   // 右栏标题的 DSH 版本：desktop profile 不依赖环境，固定显示「官方桌面版本」；否则用选中环境的版本号，未选中显示占位
   const dshVersionLabel = isDesktopProfile ? "官方桌面版本" : selectedEnvObj?.version || "未选中";
 
@@ -2258,7 +2266,7 @@ export default function App() {
           <button className="btn tiny" onClick={() => setPortableBannerOpen(false)}>×</button>
         </div>
       )}
-      {showInitHint && envs.length > 0 && profiles.length === 0 && (
+      {!isDesktopProfile && showInitHint && envs.length > 0 && profiles.length === 0 && (
         <div className="banner info">
           <span>
             <Icon name="info" size={12} /> 当前没有 profile，请点击中栏「初始化」按钮完成初始化（dsh 会自动创建默认 web profile）

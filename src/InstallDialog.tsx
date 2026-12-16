@@ -312,6 +312,12 @@ export default function InstallDialog({ env, profile, profilesDir, onClose, onIn
     }
   };
 
+  // 官方桌面端工作区使用哨兵环境；单独展示为客户端版本，避免误显示成普通 DSH CLI 环境
+  const isDesktopEnv = env.id === "__desktop__";
+  const targetLabel = isDesktopEnv
+    ? `目标 官方桌面端${env.version && env.version !== "—" ? `（v${env.version}）` : ""}`
+    : `目标 ${env.name}（dsh ${env.version}）`;
+
   // 市场检索：先按关键词过滤，再「名称匹配优先，star 次之」
   const filtered = filterAndSortMarket(catalog ?? [], q)
     .filter((p) => (catFilter ? p.category === catFilter : true))
@@ -328,7 +334,7 @@ export default function InstallDialog({ env, profile, profilesDir, onClose, onIn
         </div>
         {/* 安装目标：锁定为当前选中的 环境 × profile，明确展示版本与来源 */}
         <div className="install-target">
-          <span className="tag bundle">目标 {env.name}（dsh {env.version}）</span>
+          <span className="tag bundle">{targetLabel}</span>
           <span className="tag">× {profile}</span>
           <span className="install-target-src" title="该 profile 所在的 profiles 目录">{profilesDir}</span>
         </div>
@@ -539,7 +545,7 @@ export default function InstallDialog({ env, profile, profilesDir, onClose, onIn
         {issues && (
           <div className="compat-box">
             <div className="compat-title">
-              兼容性预检（运行时 dsh {env.version}）
+              兼容性预检（运行时{isDesktopEnv ? ` 官方桌面端 v${env.version}` : ` dsh ${env.version}`}）
               {hasConflict ? (
                 <span className="badge badge-red">存在不兼容，可豁免</span>
               ) : (
