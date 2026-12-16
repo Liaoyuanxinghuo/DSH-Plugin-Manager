@@ -42,6 +42,25 @@ export interface PluginInfo {
   isDisabled: boolean;
 }
 
+/** 官方自带插件视图的一条记录：组合包头（kind=bundle）或插件行（kind=row） */
+export interface OfficialPluginInfo {
+  /** 行 id；组合包头时为组合包全名 */
+  id: string;
+  /** 行声明的模块名；组合包头时为短名 */
+  name: string;
+  /** 所属官方组合包（全名） */
+  bundle: string;
+  /** 行：生效禁用状态；组合包头：是否未启用 */
+  disabled: boolean;
+  /** 组合包自身默认停用（用户层未覆盖时生效） */
+  builtinDisabled: boolean;
+  kind: "bundle" | "row";
+  /** 所在组合包是否已在 profile 启用 */
+  bundleEnabled: boolean;
+  /** 组合包头：是否为不可停用的基础组合包 */
+  locked: boolean;
+}
+
 // ===== M3 插件管理 =====
 export interface PluginUpdate {
   name: string;
@@ -236,6 +255,24 @@ export interface OfficialDesktopStatus {
   running: boolean;
   pid: number | null;
   exePath: string | null;
+  /** 已安装的官方桌面端版本（读取不到时为空） */
+  version?: string | null;
+}
+
+/** 官方桌面端可回退的历史版本 */
+export interface DesktopRollbackVersion {
+  version: string;
+  url: string;
+  size: number | null;
+  /** 本机缓存或已下载的安装包中是否已有该版本 */
+  cached: boolean;
+}
+
+/** 官方桌面端回退进度事件 */
+export interface DesktopRollbackProgress {
+  stage: string;
+  message: string;
+  percent?: number | null;
 }
 
 /** 孤儿 node 进程候选（同 bin.js + 同 profile 精确匹配，不在运行表；待用户确认后清理） */

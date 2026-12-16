@@ -721,6 +721,8 @@ pub struct OfficialDesktopStatus {
     pub pid: Option<u32>,
     /// 官方可执行文件绝对路径（已安装/找到时）
     pub exe_path: Option<String>,
+    /// 已安装的官方桌面端版本（从 app.asar / 注册表读取，读不到为 None）
+    pub version: Option<String>,
 }
 
 /// 探测当前系统中是否有正在运行的官方桌面客户端（DeepSeek Harness.exe 主进程）。
@@ -748,8 +750,29 @@ pub fn probe_official_desktop_running() -> Option<(u32, String)> {
     Some((main.pid, exe))
 }
 
+/// 找过的官方桌面端 exe 路径缓存：避免每次查注册表都 spawn 一次 powershell
+/// （启动状态轮询 / 官方插件列表 / 桌面伪环境都会查它）
+static OFFICIAL_DESKTOP_EXE_CACHE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// 查找系统中已安装的官方桌面客户端 exe 路径
 pub fn find_official_desktop_exe() -> Option<String> {
+    if let Ok(g) = OFFICIAL_DESKTOP_EXE_CACHE.lock() {
+        if let Some(p) = g.as_deref() {
+            if Path::new(p).is_file() {
+                return Some(p.to_string());
+            }
+        }
+    }
+    let found = find_official_desktop_exe_uncached();
+    if let Some(ref p) = found {
+        if let Ok(mut g) = OFFICIAL_DESKTOP_EXE_CACHE.lock() {
+            *g = Some(p.clone());
+        }
+    }
+    found
+}
+
+fn find_official_desktop_exe_uncached() -> Option<String> {
     // 1. 若当前有运行进程，直接返回其路径
     if let Some((_, exe)) = probe_official_desktop_running() {
         if !exe.is_empty() && Path::new(&exe).is_file() {
@@ -800,6 +823,23 @@ pub fn find_official_desktop_exe() -> Option<String> {
     }
 
     None
+}
+
+/// 官方桌面端自带的运行时：(bundled node.exe, pnpm.mjs)。
+/// 实际布局：<exe 目录>/resources/runtime/primary-runtime/dependencies/{node/bin/node.exe, pnpm/bin/pnpm.mjs}
+/// 桌面工作区装/卸插件时优先复用这套运行时，无需我们再下载便携 Node + pnpm；探测不到才回退便携工具链。
+pub fn find_official_desktop_runtime() -> Option<(String, String)> {
+    let exe_str = find_official_desktop_exe()?;
+    let exe = Path::new(&exe_str);
+    let parent = exe.parent()?;
+    let deps = parent.join("resources").join("runtime").join("primary-runtime").join("dependencies");
+    let node = deps.join("node").join("bin").join("node.exe");
+    let pnpm_mjs = deps.join("pnpm").join("bin").join("pnpm.mjs");
+    if node.is_file() && pnpm_mjs.is_file() {
+        Some((node.to_string_lossy().to_string(), pnpm_mjs.to_string_lossy().to_string()))
+    } else {
+        None
+    }
 }
 
 /// 停止官方桌面客户端（taskkill 整棵进程树）

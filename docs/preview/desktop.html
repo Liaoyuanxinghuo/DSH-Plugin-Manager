@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<title>DSH Manager — 官方桌面端工作区界面示意</title>
+<link rel="stylesheet" href="../../src/App.css" />
+<style>
+  html, body, #root { height: 100%; }
+  body { overflow: hidden; background: #0b1015; }
+  .shot-frame { height: 100vh; padding: 14px 16px 4px; display: flex; flex-direction: column; }
+  .shot-app { flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+  .shot-app .app { height: 100%; }
+  .shot-cap { height: 22px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; font-size: 11px; color: #657386; padding-top: 4px; }
+  .plugin-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .desktop-card.running .desktop-meta-val { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.5; word-break: normal; }
+  .official-groups { padding-bottom: 8px; gap: 5px; }
+  .official-bundle { padding: 3px 8px 2px; }
+  .official-groups .plugin-row { padding-top: 3px; padding-bottom: 3px; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="shot-frame">
+    <div class="shot-app">
+      <div class="app">
+        <header class="topbar">
+          <div class="brand">
+            <span class="logo">◈</span>
+            <h1>DSH Manager</h1>
+            <div class="workspace-switch">
+              <button class="ws-opt active">官方桌面端</button>
+              <button class="ws-opt">CLI / Web</button>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn ghost"><i data-icon="gear:13"></i> 设置</button>
+            <button class="btn ghost"><i data-icon="refresh:13"></i> 刷新</button>
+          </div>
+        </header>
+
+        <main class="layout desktop-mode">
+          <!-- 左栏：官方桌面端控制 -->
+          <section class="panel desktop-side">
+            <div class="panel-title">
+              <h2><i data-icon="desktop:14"></i> 官方桌面端</h2>
+              <span class="tag">desktop</span>
+            </div>
+            <div class="env-list desktop-side-body">
+              <div class="desktop-card running">
+                <div class="desktop-app-head">
+                  <div class="desktop-app-icon"><i data-icon="desktop:22"></i></div>
+                  <div class="desktop-app-info">
+                    <div class="desktop-app-name">DeepSeek Harness</div>
+                    <div class="desktop-app-sub">官方桌面客户端</div>
+                  </div>
+                </div>
+
+                <div class="desktop-status-block">
+                  <div class="desktop-label">客户端状态</div>
+                  <span class="pill running desktop-pill">● 运行中（官方桌面） PID 24816</span>
+                </div>
+
+                <div class="desktop-meta-row">
+                  <span class="desktop-meta-label">当前版本</span>
+                  <div class="desktop-version-row">
+                    <span class="desktop-version-val">v0.3.0-rc.2</span>
+                    <button class="btn tiny desktop-rollback-btn">版本回退</button>
+                  </div>
+                </div>
+
+                <div class="desktop-meta-row">
+                  <span class="desktop-meta-label">程序位置</span>
+                  <span class="desktop-meta-val">…\DeepSeek Harness\<br />DeepSeek Harness.exe</span>
+                </div>
+
+                <div class="desktop-meta-row">
+                  <span class="desktop-meta-label">Profile 目录</span>
+                  <span class="desktop-meta-val">%APPDATA%\dsh-desktop\<br />harness\profiles\desktop</span>
+                </div>
+
+                <div class="desktop-actions">
+                  <button class="btn danger desktop-btn">⏹ 停止官方桌面</button>
+                  <button class="btn desktop-btn"><i data-icon="folder:13"></i> 打开 Profile 目录</button>
+                </div>
+
+                <div class="desktop-note">
+                  <i data-icon="info:13"></i>
+                  <span>官方桌面端正在运行中。在此添加、卸载或切换插件开关，桌面端将通过文件监听（HMR）在线热重载，无需重启！</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 右栏：desktop Profile 插件（此处展示「官方插件」范围） -->
+          <section class="panel wide">
+            <div class="panel-title">
+              <h2>DSH版本: <code>官方桌面版本</code></h2>
+              <div class="profile-src">Profile: <code>desktop</code><span class="tag official" style="margin-left:8px;vertical-align:middle;">官方桌面</span></div>
+            </div>
+
+            <div class="control-card grow">
+              <div class="scope-tabs">
+                <button class="scope-tab"><i data-icon="package:13"></i><span>已安装插件</span><span class="scope-count">2</span></button>
+                <button class="scope-tab active"><i data-icon="gear:13"></i><span>官方插件</span><span class="scope-count">18</span></button>
+              </div>
+              <div class="plugin-scope-toolbar">
+                <div class="plugin-scope-info">
+                  <span class="official-scope-note">DSH 自带组合包（共 18 个 / 241 行）</span>
+                  <button class="btn tiny ghost btn-icon-refresh"><i data-icon="refresh:12"></i></button>
+                </div>
+              </div>
+              <input class="plugin-search" type="search" placeholder="搜索官方插件（组合包 / 行 id / 模块）..." />
+
+              <div class="plugin-table official-groups">
+                <div class="official-bundle">
+                  <div class="official-bundle-head">
+                    <div class="plugin-main">
+                      <div class="plugin-name">基础组合包 <span class="tag official">官方</span><span class="tag note">基础</span></div>
+                      <div class="plugin-spec">@deepseek-ai/dsh-base</div>
+                    </div>
+                    <div class="plugin-actions">
+                      <button class="switch on" disabled><span class="switch-knob"></span></button>
+                    </div>
+                  </div>
+                  <div class="official-rows">
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">runtime-core <span class="tag hint">管理必需</span></div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-runtime-core</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on" disabled><span class="switch-knob"></span></button></div>
+                    </div>
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">plugin-manager <span class="tag hint">管理必需</span></div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-plugin-manager</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on" disabled><span class="switch-knob"></span></button></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="official-bundle">
+                  <div class="official-bundle-head">
+                    <div class="plugin-main">
+                      <div class="plugin-name">Web 界面组合包 <span class="tag official">官方</span></div>
+                      <div class="plugin-spec">@deepseek-ai/dsh-web-app</div>
+                    </div>
+                    <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                  </div>
+                  <div class="official-rows">
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">chat-ui</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-chat-ui</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">session-history</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-session-history</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">theme</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-theme</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="official-bundle">
+                  <div class="official-bundle-head">
+                    <div class="plugin-main">
+                      <div class="plugin-name">Headless 组合包 <span class="tag official">官方</span></div>
+                      <div class="plugin-spec">@deepseek-ai/dsh-headless</div>
+                    </div>
+                    <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                  </div>
+                  <div class="official-rows">
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">http-api</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-http-api</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">workspace</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-workspace</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="official-bundle">
+                  <div class="official-bundle-head">
+                    <div class="plugin-main">
+                      <div class="plugin-name">扩展组合包 <span class="tag official">官方</span></div>
+                      <div class="plugin-spec">@deepseek-ai/dsh-extras</div>
+                    </div>
+                    <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                  </div>
+                  <div class="official-rows">
+                    <div class="plugin-row">
+                      <div class="plugin-main">
+                        <div class="plugin-name">dsh-plugin-demo</div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-plugin-demo</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch on"><span class="switch-knob"></span></button></div>
+                    </div>
+                    <div class="plugin-row disabled">
+                      <div class="plugin-main">
+                        <div class="plugin-name">dsh-plugin-legacy <span class="tag off">已停用</span></div>
+                        <div class="plugin-spec">@deepseek-ai/dsh-plugin-legacy</div>
+                      </div>
+                      <div class="plugin-actions"><button class="switch"><span class="switch-knob"></span></button></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <div class="shot-cap">界面示意图 · 演示数据（不含真实用户信息 / 路径 / Token）</div>
+  </div>
+</div>
+<script src="_icons.js"></script>
+</body>
+</html>

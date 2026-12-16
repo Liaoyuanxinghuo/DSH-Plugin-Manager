@@ -2,6 +2,7 @@
 
 use crate::models::DshEnv;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use tauri::Emitter;
 
@@ -277,53 +278,48 @@ pub fn run_pnpm_in_dir(
     cwd: &std::path::Path,
     args: &[String],
 ) -> InstallOutcome {
-    let registry = crate::settings::load_settings().npm_registry;
-    let tc = match crate::toolchain::ensure(app, &registry) {
-        Ok(t) => t,
-        Err(e) => {
-            let _ = app.emit(
-                "install-log",
-                serde_json::json!({ "line": format!("工具链检查失败: {e}"), "kind": "stderr" }),
-            );
-            return InstallOutcome {
-                success: false,
-                exit_code: None,
-                summary: format!("工具链不可用：{e}"),
-            };
-        }
-    };
-
-    // 1) 优先用已安装的 pnpm.cmd 绝对路径
-    // 2) 兜底：若系统无全局 pnpm，尝试探测官方桌面端自带的 resources\runtime\pnpm
-    let mut cmd = if let Some(pnpm_exe) = tc.pnpm_exe() {
-        let mut c = Command::new(pnpm_exe);
+    // 1) 优先复用官方桌面端自带运行时（bundled node.exe + pnpm.mjs），无需我们再下载便携 Node/pnpm。
+    //    桌面工作区只管理 desktop Profile，运行时与官方客户端完全一致；不触发任何下载。
+    let desktop_rt = crate::runner::find_official_desktop_runtime();
+    let mut cmd = if let Some((node, mjs)) = desktop_rt {
+        let mut c = Command::new(&node);
+        c.arg(mjs);
         for a in args {
             c.arg(a);
         }
+        // 子进程环境：NODE 指到 bundled node，PATH 前缀 bundled node 目录；仅写该命令 env，不改系统 PATH
+        if let Some(node_dir) = Path::new(&node).parent() {
+            c.env("NODE", &node);
+            let old = std::env::var("PATH").unwrap_or_default();
+            c.env("PATH", format!("{};{}", node_dir.display(), old));
+        }
         c
     } else {
-        // 探测官方桌面端自带 pnpm：DeepSeek Harness.exe + pnpm.mjs (ELECTRON_RUN_AS_NODE=1)
-        let desktop_exe = crate::runner::find_official_desktop_exe();
-        let mut found_desktop_pnpm = None;
-        if let Some(ref exe) = desktop_exe {
-            if let Some(parent) = std::path::Path::new(exe).parent() {
-                let pnpm_mjs = parent.join("resources").join("runtime").join("pnpm").join("bin").join("pnpm.mjs");
-                if pnpm_mjs.is_file() {
-                    found_desktop_pnpm = Some((exe.clone(), pnpm_mjs));
-                }
+        // 2) 桌面模式绝不自动下载便携运行环境：仅复用本机已有工具链（便携运行时 / 系统工具链）
+        let tc = match crate::toolchain::usable_toolchain() {
+            Some(t) => t,
+            None => {
+                let msg = "未检测到官方桌面端自带运行时，且本机没有可用的 Node 24+ / npm / pnpm。请先安装并运行官方桌面端（或在 CLI / Web 模式初始化便携环境）";
+                let _ = app.emit(
+                    "install-log",
+                    serde_json::json!({ "line": msg, "kind": "stderr" }),
+                );
+                return InstallOutcome {
+                    success: false,
+                    exit_code: None,
+                    summary: msg.to_string(),
+                };
             }
-        }
-
-        if let Some((exe, mjs)) = found_desktop_pnpm {
-            let mut c = Command::new(exe);
-            c.env("ELECTRON_RUN_AS_NODE", "1");
-            c.arg(mjs);
+        };
+        if let Some(pnpm_exe) = tc.pnpm_exe() {
+            let mut c = Command::new(pnpm_exe);
             for a in args {
                 c.arg(a);
             }
+            tc.apply_runtime_env(&mut c);
             c
         } else {
-            // 最后的兜底：调用 cmd /c pnpm
+            // 3) 最后的兜底：调用 cmd /c pnpm
             let mut full = "pnpm".to_string();
             for a in args {
                 full.push(' ');
@@ -336,7 +332,6 @@ pub fn run_pnpm_in_dir(
     };
 
     cmd.current_dir(cwd);
-    tc.apply_runtime_env(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

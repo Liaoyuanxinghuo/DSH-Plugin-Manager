@@ -1,145 +1,231 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
-<title>DSH Plugin Manager 界面布局</title>
+<title>DSH Manager — CLI / Web 工作区界面示意</title>
 <link rel="stylesheet" href="../../src/App.css" />
 <style>
   html, body, #root { height: 100%; }
-  body { overflow: hidden; }
-  #root { display: flex; flex-direction: column; }
-  .preview-pad { padding: 10px; }
+  body { overflow: hidden; background: #0b1015; }
+  .shot-frame { height: 100vh; padding: 14px 16px 4px; display: flex; flex-direction: column; }
+  .shot-app { flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+  .shot-app .app { height: 100%; }
+  .shot-cap { height: 22px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; font-size: 11px; color: #657386; padding-top: 4px; }
+  .card-row label.check-row { display: inline-flex; align-items: center; gap: 5px; margin: 0; cursor: default; }
+  .card-row input[type="checkbox"] { width: auto; margin: 0; }
+  .browser-pick-fake { padding: 5px 10px; font-size: 12px; color: var(--text-dim); border: 1px dashed var(--border); border-radius: 6px; }
+  .plugin-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .ver-info { font-size: 11px; margin-left: 6px; }
+  .ver-ok { color: var(--ok); }
+  .ver-new { color: var(--warn); }
 </style>
 </head>
 <body>
 <div id="root">
-  <div class="app">
-    <div class="topbar">
-      <div class="brand">
-        <span class="logo">▣</span>
-        <h1>DSH Plugin Manager</h1>
-        <span style="font-size:12px;color:var(--text-dim);margin-left:8px;">仅管理本地 CLI 版 DSH · v0.1.0</span>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn tiny" style="margin-right:2px;">设置</button>
-        <button class="btn tiny">帮助 ?</button>
+  <div class="shot-frame">
+    <div class="shot-app">
+      <div class="app">
+        <header class="topbar">
+          <div class="brand">
+            <span class="logo">◈</span>
+            <h1>DSH Manager</h1>
+            <div class="workspace-switch">
+              <button class="ws-opt">官方桌面端</button>
+              <button class="ws-opt active">CLI / Web</button>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn ghost"><i data-icon="gear:13"></i> 设置</button>
+            <button class="btn ghost"><i data-icon="refresh:13"></i> 刷新</button>
+          </div>
+        </header>
+
+        <div class="banner ready">
+          <span>✅ 运行环境就绪：Node.js + pnpm 可用（Git 用系统自带）</span>
+          <button class="btn tiny">×</button>
+        </div>
+
+        <main class="layout">
+          <!-- 左栏：DSH 环境 -->
+          <section class="panel">
+            <div class="panel-title">
+              <h2>DSH 环境</h2>
+              <div class="title-actions">
+                <button class="btn tiny"><i data-icon="download:11"></i> 下载DSH</button>
+                <button class="btn tiny"><i data-icon="plus:11"></i> 扫本体</button>
+                <button class="help-btn">?</button>
+              </div>
+            </div>
+            <div class="env-list">
+              <div class="env-item">
+                <div class="env-name"><span class="drag-handle">☰</span><span class="dot global"></span>Global CLI</div>
+                <div class="env-meta">dsh 0.1.0-rc.7 · 全局</div>
+                <div class="env-meta dim">程序: …\npm</div>
+              </div>
+              <div class="env-item active">
+                <div class="env-name"><span class="drag-handle">☰</span><span class="dot manual"></span>0.3.0-rc.2</div>
+                <div class="env-meta">dsh 0.3.0-rc.2 · 下载安装</div>
+                <div class="env-meta dim">程序: …\dsh\versions\0.3.0-rc.2</div>
+                <span class="env-run-pill">●</span>
+              </div>
+              <div class="env-item">
+                <div class="env-name"><span class="drag-handle">☰</span><span class="dot scan"></span>0.2.2-rc.5</div>
+                <div class="env-meta">dsh 0.2.2-rc.5 · 扫描目录</div>
+                <div class="env-meta dim">程序: …\dsh\versions\0.2.2-rc.5</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 中栏：Profiles -->
+          <section class="panel">
+            <div class="panel-title">
+              <h2>Profiles</h2>
+              <div class="title-actions">
+                <button class="btn tiny"><i data-icon="plus:11"></i> 新建</button>
+                <button class="btn tiny"><i data-icon="plus:11"></i> 扫Profile</button>
+                <button class="btn tiny"><i data-icon="import:11"></i> 导入</button>
+                <button class="help-btn">?</button>
+              </div>
+            </div>
+            <div class="profile-list">
+              <div class="profile-item active">
+                <div class="profile-name"><span class="drag-handle">☰</span>web</div>
+                <div class="profile-meta">3 插件 · 2.4 MB</div>
+                <div class="profile-meta dim">更新于 12-16 10:00</div>
+                <div class="profile-flags"><span class="tag">patch</span><span class="tag">lock</span></div>
+                <div class="profile-buttons">
+                  <button class="btn tiny"><i data-icon="folder:11"></i> 打开目录</button>
+                  <button class="btn tiny">停止</button>
+                  <button class="btn tiny"><i data-icon="export:11"></i> 导出</button>
+                </div>
+              </div>
+              <div class="profile-item">
+                <div class="profile-name"><span class="drag-handle">☰</span>research</div>
+                <div class="profile-meta">5 插件 · 8.6 MB</div>
+                <div class="profile-meta dim">更新于 12-15 21:30</div>
+                <div class="profile-flags"><span class="tag">patch</span></div>
+                <div class="profile-buttons">
+                  <button class="btn tiny"><i data-icon="folder:11"></i> 打开目录</button>
+                  <button class="btn tiny primary"><i data-icon="play:10"></i> 启动</button>
+                  <button class="btn tiny"><i data-icon="export:11"></i> 导出</button>
+                </div>
+              </div>
+              <div class="profile-item">
+                <div class="profile-name"><span class="drag-handle">☰</span>demo</div>
+                <div class="profile-meta">0 插件 · —</div>
+                <div class="profile-meta dim">更新于 12-14 09:12</div>
+                <div class="profile-buttons">
+                  <button class="btn tiny"><i data-icon="folder:11"></i> 打开目录</button>
+                  <button class="btn tiny primary"><i data-icon="play:10"></i> 启动</button>
+                  <button class="btn tiny"><i data-icon="export:11"></i> 导出</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 右栏：详情与操作 -->
+          <section class="panel wide">
+            <div class="panel-title">
+              <h2>DSH版本: <code>0.3.0-rc.2</code></h2>
+              <div class="profile-src">Profile: <code>web</code></div>
+            </div>
+
+            <div class="control-card">
+              <div class="card-row">
+                <label class="check-row"><input type="checkbox" checked /> 自动分配端口</label>
+                <div class="status-pill"><span class="pill running">● 运行中 PID 24816 · 端口 3080</span></div>
+              </div>
+              <div class="card-row actions">
+                <button class="btn warn"><i data-icon="refresh:13"></i> 重启 DSH</button>
+                <button class="btn danger"><i data-icon="stop:13"></i> 停止</button>
+                <button class="btn"><i data-icon="globe:13"></i> 打开界面</button>
+                <span class="browser-pick-fake">Chrome（默认） ▾</span>
+              </div>
+              <div class="run-hint">正在运行 1 个实例：web@3080</div>
+            </div>
+
+            <div class="control-card grow">
+              <div class="scope-tabs">
+                <button class="scope-tab active"><i data-icon="package:13"></i><span>已安装插件</span><span class="scope-count">3</span></button>
+                <button class="scope-tab"><i data-icon="gear:13"></i><span>官方插件</span><span class="scope-count">18</span></button>
+              </div>
+              <div class="plugin-scope-toolbar">
+                <div class="plugin-scope-info">
+                  <span class="scope-hint">以下为当前 Profile 自行安装的第三方插件</span>
+                  <button class="btn tiny ghost btn-icon-refresh"><i data-icon="refresh:12"></i></button>
+                </div>
+                <div class="title-actions">
+                  <button class="btn tiny">⧉ 插件补全</button>
+                  <button class="btn tiny"><i data-icon="refresh:11"></i> 检查更新</button>
+                  <button class="btn tiny"><i data-icon="plus:11"></i> 本地导入</button>
+                  <button class="btn tiny"><i data-icon="plus:11"></i> 安装插件</button>
+                </div>
+              </div>
+              <input class="plugin-search" type="search" placeholder="搜索插件（名称 / 版本）..." />
+
+              <div class="plugin-table">
+                <div class="plugin-row">
+                  <div class="plugin-main">
+                    <div class="plugin-name">@deepseek-ai/dsh-web-app <span class="tag bundle">bundle</span></div>
+                    <div class="plugin-spec">^0.3.0 <span class="ver-info ver-ok">已是最新</span></div>
+                  </div>
+                  <div class="plugin-actions">
+                    <button class="btn tiny uninstall">卸载</button>
+                    <button class="switch on"><span class="switch-knob"></span></button>
+                  </div>
+                </div>
+                <div class="plugin-row">
+                  <div class="plugin-main">
+                    <div class="plugin-name">dsh-market</div>
+                    <div class="plugin-spec">^1.6.0 <span class="ver-info ver-new">新版 1.8.2</span></div>
+                  </div>
+                  <div class="plugin-actions">
+                    <button class="btn tiny primary">更新</button>
+                    <button class="btn tiny uninstall">卸载</button>
+                    <button class="switch on"><span class="switch-knob"></span></button>
+                  </div>
+                </div>
+                <div class="plugin-row disabled">
+                  <div class="plugin-main">
+                    <div class="plugin-name">dsh-plugin-demo <span class="tag off">已停用</span></div>
+                    <div class="plugin-spec">^0.2.0</div>
+                  </div>
+                  <div class="plugin-actions">
+                    <button class="btn tiny uninstall">卸载</button>
+                    <button class="switch"><span class="switch-knob"></span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
       </div>
     </div>
-
-    <main class="layout" style="flex:1;min-height:0;">
-      <!-- 左栏：DSH 环境 -->
-      <section class="panel">
-        <div class="panel-title">
-          <h2>DSH 环境</h2>
-          <div class="title-actions">
-            <button class="btn tiny">下载DSH</button>
-            <button class="btn tiny">扫本体</button>
-            <button class="help-btn" title="DSH 环境使用说明">?</button>
-          </div>
-        </div>
-        <div class="env-list">
-          <div class="env-item">
-            <div class="env-name"><span class="dot global"></span>Global CLI</div>
-            <div class="env-meta">dsh 0.1.0-rc.7 · 全局</div>
-          </div>
-          <div class="env-item active">
-            <div class="env-name"><span class="dot scan"></span>0.1.7-rc.2-mc</div>
-            <div class="env-meta">dsh 0.1.7-rc.2 · 扫描目录</div>
-            <div class="env-meta dim">程序: …\.dsh-win\versions\0.1.7-rc.2-mc</div>
-          </div>
-          <div class="env-item">
-            <div class="env-name"><span class="dot manual"></span>0.2.0-rc.1</div>
-            <div class="env-meta">dsh 0.2.0-rc.1 · 下载安装</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 中栏：Profiles -->
-      <section class="panel">
-        <div class="panel-title">
-          <h2>Profiles</h2>
-          <div class="title-actions">
-            <button class="btn tiny">新建</button>
-            <button class="btn tiny">扫Profile</button>
-            <button class="btn tiny">导入</button>
-            <button class="help-btn" title="Profiles 使用说明">?</button>
-          </div>
-        </div>
-        <div class="profile-list">
-          <div class="profile-item active">
-            <div class="profile-name"><span class="drag-handle" title="拖动排序">☰</span>web</div>
-            <div class="profile-meta">6 插件 · 12.4 MB · ~/.dsh/profiles</div>
-            <div class="profile-meta dim">更新于 09-27 21:34</div>
-            <div class="profile-flags"><span class="tag bundle">bundle</span><span class="tag">patch</span></div>
-          </div>
-          <div class="profile-item">
-            <div class="profile-name"><span class="drag-handle" title="拖动排序">☰</span>harness-p</div>
-            <div class="profile-meta">3 插件 · 3.1 MB · .dsh-packs/…/profiles</div>
-            <div class="profile-meta dim">更新于 09-27 19:02</div>
-          </div>
-          <div class="profile-item">
-            <div class="profile-name"><span class="drag-handle" title="拖动排序">☰</span>dev</div>
-            <div class="profile-meta">0 插件 · 1.2 MB · ~/.dsh/profiles</div>
-            <div class="profile-meta dim">更新于 09-26 11:20</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 右栏：运行控制 + 插件 -->
-      <section class="panel wide" style="display:flex;flex-direction:column;min-height:0;">
-        <div class="control-card">
-          <div class="card-title">运行控制 · <code>web</code> × <code>0.1.7-rc.2-mc</code><span class="pill running">● 运行中</span></div>
-          <div class="card-row actions">
-            <button class="btn primary">启动 DSH</button>
-            <button class="btn danger">停止</button>
-            <button class="btn">重启</button>
-            <button class="btn">打开界面</button>
-          </div>
-          <div class="run-hint">PID 19476 · 端口 3080 · 日志 dshpm-run-web-…log</div>
-        </div>
-
-        <div class="card-title" style="padding:0 14px;">插件列表 · 3 个插件</div>
-        <div class="plugin-table" style="flex:1;overflow-y:auto;">
-          <div class="plugin-row">
-            <div class="plugin-main">
-              <div class="plugin-name">@deepseek-ai/cordis <span class="ver-info ver-ok">4.0.1 ✓</span></div>
-              <div class="plugin-spec">npm:@deepseek-ai/cordis@^4.0.1</div>
-            </div>
-            <div class="plugin-actions">
-              <button class="switch on" title="启用"><span class="switch-knob"></span></button>
-              <button class="btn tiny uninstall">卸载</button>
-            </div>
-          </div>
-          <div class="plugin-row">
-            <div class="plugin-main">
-              <div class="plugin-name">dsh-market <span class="ver-info ver-new">1.66.1 → 1.67.0</span></div>
-              <div class="plugin-spec">npm:dsh-market@1.66.1</div>
-            </div>
-            <div class="plugin-actions">
-              <button class="switch on" title="启用"><span class="switch-knob"></span></button>
-              <button class="btn tiny uninstall">卸载</button>
-            </div>
-          </div>
-          <div class="plugin-row disabled">
-            <div class="plugin-main">
-              <div class="plugin-name">assistant-regenerate <span class="ver-info ver-err">0.1.0 · 已停用</span></div>
-              <div class="plugin-spec">file:E:\workspace\dshchajian\tishi\assistant-regenerate</div>
-            </div>
-            <div class="plugin-actions">
-              <button class="switch" title="停用"><span class="switch-knob"></span></button>
-              <button class="btn tiny uninstall">卸载</button>
-            </div>
-          </div>
-        </div>
-
-        <div style="display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--border);flex-shrink:0;">
-          <button class="btn tiny">＋ 安装插件</button>
-          <button class="btn tiny">⬆ 导出</button>
-          <button class="btn tiny">🗑 删除 profile</button>
-        </div>
-      </section>
-    </main>
+    <div class="shot-cap">界面示意图 · 演示数据（不含真实用户信息 / 路径 / Token）</div>
   </div>
 </div>
+<script>
+const P = {
+  gear: "M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z",
+  refresh: "M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z",
+  folder: "M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z",
+  play: "M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z",
+  stop: "M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z",
+  globe: "M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm88,104a87.61,87.61,0,0,1-3.33,24H174.16a157.44,157.44,0,0,0,0-48h38.51A87.61,87.61,0,0,1,216,128ZM102,168H154a115.11,115.11,0,0,1-26,45A115.27,115.27,0,0,1,102,168Zm-3.9-16a140.84,140.84,0,0,1,0-48h59.88a140.84,140.84,0,0,1,0,48ZM40,128a87.61,87.61,0,0,1,3.33-24H81.84a157.44,157.44,0,0,0,0,48H43.33A87.61,87.61,0,0,1,40,128ZM154,88H102a115.11,115.11,0,0,1,26-45A115.27,115.27,0,0,1,154,88Zm52.33,0H170.71a135.28,135.28,0,0,0-22.3-45.6A88.29,88.29,0,0,1,206.37,88ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4ZM49.63,168H85.29a135.28,135.28,0,0,0,22.3,45.6A88.29,88.29,0,0,1,49.63,168Zm98.78,45.6a135.28,135.28,0,0,0,22.3-45.6h35.66A88.29,88.29,0,0,1,148.41,213.6Z",
+  package: "M223.68,66.15,135.68,18a15.88,15.88,0,0,0-15.36,0l-88,48.17a16,16,0,0,0-8.32,14v95.64a16,16,0,0,0,8.32,14l88,48.17a15.88,15.88,0,0,0,15.36,0l88-48.17a16,16,0,0,0,8.32-14V80.18A16,16,0,0,0,223.68,66.15ZM128,32l80.34,44-29.77,16.3-80.35-44ZM128,120,47.66,76l33.9-18.56,80.34,44ZM40,90l80,43.78v85.79L40,175.82Zm176,85.78h0l-80,43.79V133.82l32-17.51V152a8,8,0,0,0,16,0V107.55L216,90v85.77Z",
+  plus: "M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z",
+  download: "M240,136v64a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V136a16,16,0,0,1,16-16H72a8,8,0,0,1,0,16H32v64H224V136H184a8,8,0,0,1,0-16h40A16,16,0,0,1,240,136Zm-117.66-2.34a8,8,0,0,0,11.32,0l48-48a8,8,0,0,0-11.32-11.32L136,108.69V24a8,8,0,0,0-16,0v84.69L85.66,74.34A8,8,0,0,0,74.34,85.66ZM200,168a12,12,0,1,0-12,12A12,12,0,0,0,200,168Z",
+  export: "M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.69A15.86,15.86,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.31A15.86,15.86,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40Z",
+  import: "M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.69A15.86,15.86,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.31A15.86,15.86,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40ZM90.34,125.66a8,8,0,0,1,11.32-11.32L120,132.69V72a8,8,0,0,1,16,0v60.69l18.34-18.35a8,8,0,0,1,11.32,11.32l-32,32a8,8,0,0,1-11.32,0Z",
+  desktop: "M24,200H232a8,8,0,0,0,0-16h-8V64a16,16,0,0,0-16-16H48A16,16,0,0,0,32,64V184H24a8,8,0,0,0,0,16ZM48,64H208V184H48ZM144,208H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Z",
+  info: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z",
+  trash: "M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"
+};
+document.querySelectorAll("[data-icon]").forEach((el) => {
+  const [name, size] = el.dataset.icon.split(":");
+  const s = Number(size || 13);
+  el.outerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" style="display:inline-block;vertical-align:-2px;flex-shrink:0"><path d="${P[name] || ""}"/></svg>`;
+});
+</script>
 </body>
 </html>

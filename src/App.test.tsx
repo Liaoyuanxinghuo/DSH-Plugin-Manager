@@ -65,8 +65,96 @@ const mockBrowsers = [
   },
 ];
 
-function mockAll() {
-  mockInvoke.mockImplementation((cmd: string) => {
+/** 官方自带插件 mock：一个基础组合包 + 两条行（一条启用、一条默认停用） */
+const mockOfficialPlugins = [
+  {
+    id: "@deepseek-ai/dsh-base",
+    name: "dsh-base",
+    bundle: "@deepseek-ai/dsh-base",
+    disabled: false,
+    builtinDisabled: false,
+    kind: "bundle",
+    bundleEnabled: true,
+    locked: true,
+  },
+  {
+    id: "timer",
+    name: "@deepseek-ai/cordis-plugin-timer",
+    bundle: "@deepseek-ai/dsh-base",
+    disabled: false,
+    builtinDisabled: false,
+    kind: "row",
+    bundleEnabled: true,
+    locked: false,
+  },
+  {
+    id: "experimental-x",
+    name: "@deepseek-ai/dsh-experimental-x",
+    bundle: "@deepseek-ai/dsh-base",
+    disabled: true,
+    builtinDisabled: true,
+    kind: "row",
+    bundleEnabled: true,
+    locked: false,
+  },
+];
+
+/** 官方视图 mock：基础包（锁定）+ 一个安装自带但未启用的可选包 */
+function mockOfficialWithDisabledBundle(cmd: string) {
+  if (cmd === "list_official_plugins") {
+    return Promise.resolve([
+      {
+        id: "@deepseek-ai/dsh-base",
+        name: "dsh-base",
+        bundle: "@deepseek-ai/dsh-base",
+        disabled: false,
+        builtinDisabled: false,
+        kind: "bundle",
+        bundleEnabled: true,
+        locked: true,
+      },
+      {
+        id: "timer",
+        name: "@deepseek-ai/cordis-plugin-timer",
+        bundle: "@deepseek-ai/dsh-base",
+        disabled: false,
+        builtinDisabled: false,
+        kind: "row",
+        bundleEnabled: true,
+        locked: false,
+      },
+      {
+        id: "@deepseek-ai/dsh-experimental-auto-review",
+        name: "dsh-experimental-auto-review",
+        bundle: "@deepseek-ai/dsh-experimental-auto-review",
+        disabled: true,
+        builtinDisabled: false,
+        kind: "bundle",
+        bundleEnabled: false,
+        locked: false,
+      },
+      {
+        id: "auto-review",
+        name: "@deepseek-ai/dsh-experimental-auto-review",
+        bundle: "@deepseek-ai/dsh-experimental-auto-review",
+        disabled: false,
+        builtinDisabled: false,
+        kind: "row",
+        bundleEnabled: false,
+        locked: false,
+      },
+    ]);
+  }
+  if (
+    cmd === "set_official_bundle_enabled_cmd" ||
+    cmd === "set_official_plugin_enabled_cmd"
+  ) {
+    return Promise.resolve(null);
+  }
+  return mockAllDefault(cmd);
+}
+
+function mockAll() {  mockInvoke.mockImplementation((cmd: string) => {
     switch (cmd) {
       case "scan_envs_live":
         // 流式接口：不发射事件，前端 seen 为空时走 scan_envs 兜底
@@ -128,6 +216,10 @@ function mockAll() {
             isDisabled: true,
           },
         ]);
+      case "list_official_plugins":
+        return Promise.resolve(mockOfficialPlugins);
+      case "set_official_plugin_enabled_cmd":
+        return Promise.resolve(null);
       case "dsh_status":
         return Promise.resolve({ running: false, process: null, portOpen: false, webReady: false, url: null });
       case "list_browsers_cmd":
@@ -177,6 +269,9 @@ beforeEach(() => {
   vi.mocked(mockSave).mockResolvedValue("C:\\diag.zip");
   vi.mocked(mockOpen).mockResolvedValue(null);
   localStorage.removeItem("dshpm-browser");
+  localStorage.removeItem("dshpm-plugin-scope-v2");
+  // 应用默认进入官方桌面端；CLI 相关既有用例显式从 CLI 工作区开始
+  localStorage.setItem("dshpm-workspace-mode", "cli");
   mockAll();
 });
 
@@ -471,13 +566,8 @@ describe("App 主界面", () => {
     expect(screen.getByText("计算中…")).toBeInTheDocument();
   });
 
-  it("官方桌面（desktop）行只显示「选中」：不启动，仅切换选中", async () => {
-    let startCalls = 0;
+  it("CLI/Web 工作区：desktop 不出现在中栏 Profile 列表（归官方桌面端工作区）", async () => {
     mockInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "start_dsh_cmd") {
-        startCalls += 1;
-        return new Promise(() => {});
-      }
       if (cmd === "list_all_profiles") {
         return Promise.resolve([
           {
@@ -507,20 +597,15 @@ describe("App 主界面", () => {
       return mockAllDefault(cmd);
     });
     render(<App />);
-    // desktop 行是「选中」按钮；中栏只剩一个「启动」（web 那行）
-    const selectBtn = await screen.findByText("选中");
-    expect(screen.getAllByText("启动")).toHaveLength(1);
-    // 中栏 desktop 行标题右侧有「官方桌面」标签（此刻右栏选中的是 web，故只有这一个）
-    expect(screen.getByText("官方桌面").className).toContain("official");
-    await act(async () => {
-      selectBtn.click();
-    });
-    // 只切选中，不发起启动
-    expect(startCalls).toBe(0);
-    expect(document.querySelector(".profile-item.active")?.textContent).toContain("desktop");
-    // 选中 desktop 后：中栏行标题 + 右栏标题各一个「官方桌面」标签
-    expect(screen.getAllByText("官方桌面")).toHaveLength(2);
-    // 清理选中态：避免泄漏到后续用例（其它用例依赖默认选中 web）
+    // 中栏只剩 web 一行，desktop 被过滤掉
+    await screen.findByText("web");
+    expect(document.querySelectorAll(".profile-item")).toHaveLength(1);
+    expect(screen.queryByText("desktop")).not.toBeInTheDocument();
+    expect(screen.queryByText("选中")).not.toBeInTheDocument();
+    // 左上角工作区切换存在
+    expect(screen.getByRole("tab", { name: "CLI / Web" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "官方桌面端" })).toBeInTheDocument();
+    // 清理选中态：避免泄漏到后续用例
     localStorage.removeItem("dshpm-sel-profile");
     localStorage.removeItem("dshpm-sel-profile-dir");
   });
@@ -2365,7 +2450,7 @@ describe("便携 Git 检测与初始化提示", () => {
     await waitFor(() => {
       expect(screen.getByText(/全局 CLI/)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/尚未初始化便携环境/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/未检测到可用的运行环境/)).not.toBeInTheDocument();
     expect(screen.queryByText("⚡ 初始化环境")).not.toBeInTheDocument();
     expect(screen.getByText("下载DSH")).toBeInTheDocument();
   });
@@ -2374,7 +2459,7 @@ describe("便携 Git 检测与初始化提示", () => {
     withGitStatus("none");
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/尚未初始化便携环境/)).toBeInTheDocument();
+      expect(screen.getByText(/未检测到可用的运行环境/)).toBeInTheDocument();
     });
     // 横幅点明缺 Git 与初始化入口（横幅 + 左栏各有一个「初始化环境」按钮）
     expect(screen.getByText(/github:\/git\+ 依赖需要/)).toBeInTheDocument();
@@ -2388,7 +2473,7 @@ describe("便携 Git 检测与初始化提示", () => {
     await waitFor(() => {
       expect(screen.getByText(/全局 CLI/)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/尚未初始化便携环境/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/未检测到可用的运行环境/)).not.toBeInTheDocument();
     expect(screen.getByText("下载DSH")).toBeInTheDocument();
   });
 
@@ -2405,14 +2490,14 @@ describe("便携 Git 检测与初始化提示", () => {
       expect(mockInvoke.mock.calls.some((c) => c[0] === "init_portable_runtime_cmd")).toBe(true);
     });
     await waitFor(() => {
-      expect(screen.getByText(/便携环境就绪/)).toBeInTheDocument();
+      expect(screen.getByText(/运行环境就绪/)).toBeInTheDocument();
     });
   });
 });
 
 describe("官方桌面版 (desktop) 适配", () => {
-  it("选中 desktop profile 时展示「官方桌面」徽标、隐藏删除按钮并展示客户端控制", async () => {
-    localStorage.setItem("dshpm-sel-profile", "desktop");
+  it("进入官方桌面端工作区：隐藏中栏 Profile 列表，左栏展示客户端控制", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === "list_all_profiles") {
         return Promise.resolve([
@@ -2440,19 +2525,18 @@ describe("官方桌面版 (desktop) 适配", () => {
     });
 
     render(<App />);
+    // 中栏 Profile 列表隐藏
+    expect(document.querySelectorAll(".profile-item")).toHaveLength(0);
+    // 左栏桌面端控制：状态 + 启动按钮
     await waitFor(() => {
-      expect(screen.getAllByText("官方桌面").length).toBeGreaterThan(0);
+      expect(screen.getByText("启动官方桌面")).toBeInTheDocument();
     });
-    // 官方桌面 profile 必须隐藏删除按钮
+    expect(screen.getByText("客户端状态")).toBeInTheDocument();
     expect(screen.queryByText("删除")).not.toBeInTheDocument();
-    // 显示官方桌面客户端控制与启动按钮
-    expect(screen.getByText("官方桌面客户端控制")).toBeInTheDocument();
-    expect(screen.getByText("启动官方桌面")).toBeInTheDocument();
-    expect(screen.getByText("已在官方桌面窗口运行")).toBeInTheDocument();
   });
 
   it("官方桌面版运行中时展示运行状态与「⏹ 停止官方桌面」按钮", async () => {
-    localStorage.setItem("dshpm-sel-profile", "desktop");
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === "list_all_profiles") {
         return Promise.resolve([
@@ -2484,6 +2568,81 @@ describe("官方桌面版 (desktop) 适配", () => {
       expect(screen.getByText(/● 运行中（官方桌面）/)).toBeInTheDocument();
     });
     expect(screen.getByText("⏹ 停止官方桌面")).toBeInTheDocument();
+    expect(document.querySelectorAll(".profile-item")).toHaveLength(0);
+  });
+
+  it("桌面端工作区未扫描到官方客户端时，提示并可点击官网链接下载", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_all_profiles") return Promise.resolve([]);
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({ running: false, pid: null, exePath: null });
+      }
+      return mockAllDefault(cmd);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    const link = await screen.findByText("https://www.deepseek.com/harness/");
+    expect(screen.getByText("⬇ 未检测到官方桌面客户端")).toBeInTheDocument();
+    expect(screen.queryByText("启动官方桌面")).not.toBeInTheDocument();
+    expect(screen.getAllByText("去官网下载").length).toBeGreaterThan(0);
+    await user.click(link);
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("open_url_cmd", {
+        url: "https://www.deepseek.com/harness/",
+      });
+    });
+  });
+
+  it("未记录工作区时默认进入官方桌面端，并记住上次选择", async () => {
+    localStorage.removeItem("dshpm-workspace-mode");
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_all_profiles") {
+        return Promise.resolve([
+          {
+            name: "web",
+            profilesDir: "C:\\Users\\test\\.dsh\\profiles",
+            path: "C:\\Users\\test\\.dsh\\profiles\\web",
+            pluginCount: 2,
+            dataSize: 1024,
+            modified: "2026-10-10",
+            hasPatch: true,
+            hasLock: true,
+            hasPackage: true,
+          },
+        ]);
+      }
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({
+          running: false,
+          pid: null,
+          exePath: "E:\\software\\DSHD\\DeepSeek Harness.exe",
+        });
+      }
+      return mockAllDefault(cmd);
+    });
+    const user = userEvent.setup();
+    const first = render(<App />);
+    expect(screen.getByRole("tab", { name: "官方桌面端" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("启动官方桌面")).toBeInTheDocument();
+    // 桌面模式没有中栏 Profile 列表
+    expect(document.querySelectorAll(".profile-item")).toHaveLength(0);
+    await waitFor(() => {
+      expect(localStorage.getItem("dshpm-workspace-mode")).toBe("desktop");
+    });
+    // 切到 CLI，记住选择
+    await user.click(screen.getByRole("tab", { name: "CLI / Web" }));
+    await waitFor(() => {
+      expect(localStorage.getItem("dshpm-workspace-mode")).toBe("cli");
+    });
+    expect((await screen.findAllByText("web")).length).toBeGreaterThan(0);
+    first.unmount();
+    // 重新打开：沿用上次的 CLI 选择
+    render(<App />);
+    expect(screen.getByRole("tab", { name: "CLI / Web" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => {
+      expect(document.querySelectorAll(".profile-item").length).toBeGreaterThan(0);
+    });
   });
 
 describe("插件列表紧凑刷新", () => {
@@ -2501,6 +2660,80 @@ describe("插件列表紧凑刷新", () => {
     expect(screen.getByText(/已刷新插件状态/)).toBeInTheDocument();
   });
 });
+});
+
+describe("官方桌面端版本回退", () => {
+  it("左栏显示当前版本，点击「版本回退」列出旧版本并可确认回退", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    const user = userEvent.setup();
+    let currentVersion = "0.3.0-rc.2";
+    let rollbackArg: string | null = null;
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({
+          running: false,
+          pid: null,
+          exePath: "E:\\software\\DSHD\\DeepSeek Harness.exe",
+          version: currentVersion,
+        });
+      }
+      if (cmd === "list_official_desktop_rollback_versions_cmd") {
+        return Promise.resolve([
+          { version: "0.3.0-rc.1", url: "https://download.deepseek.com/a.exe", size: 311474648, cached: false },
+          { version: "0.2.2-rc.5", url: "https://download.deepseek.com/b.exe", size: 299594368, cached: true },
+        ]);
+      }
+      if (cmd === "rollback_official_desktop_cmd") {
+        rollbackArg = (args as { targetVersion?: string } | undefined)?.targetVersion ?? null;
+        currentVersion = rollbackArg ?? currentVersion;
+        return Promise.resolve(currentVersion);
+      }
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("v0.3.0-rc.2")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "版本回退" }));
+    expect(await screen.findByText("回退官方桌面端版本")).toBeInTheDocument();
+    expect(screen.getByText(/不会修改 desktop Profile/)).toBeInTheDocument();
+    expect(await screen.findByText("v0.3.0-rc.1")).toBeInTheDocument();
+    expect(screen.getByText("本地已缓存")).toBeInTheDocument();
+    expect(screen.getByText(/需下载/)).toBeInTheDocument();
+    // 默认选中第一个（最新的旧版本），确认回退
+    await user.click(screen.getByRole("button", { name: "确认回退到 v0.3.0-rc.1" }));
+    await waitFor(() => {
+      expect(rollbackArg).toBe("0.3.0-rc.1");
+    });
+    // 成功后关闭弹窗并刷新出回退后的版本
+    await waitFor(() => {
+      expect(screen.queryByText("回退官方桌面端版本")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText("v0.3.0-rc.1")).toBeInTheDocument();
+  });
+
+  it("没有可回退旧版本时，弹窗提示且确认按钮禁用", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    const user = userEvent.setup();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({
+          running: false,
+          pid: null,
+          exePath: "E:\\software\\DSHD\\DeepSeek Harness.exe",
+          version: "0.1.7-rc.1.20260924.1",
+        });
+      }
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("v0.1.7-rc.1.20260924.1")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "版本回退" }));
+    expect(await screen.findByText("没有可回退的旧版本")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确认回退" })).toBeDisabled();
+  });
 });
 
 function mockAllDefault(cmd: string) {
@@ -2561,6 +2794,10 @@ function mockAllDefault(cmd: string) {
           isDisabled: true,
         },
       ]);
+    case "list_official_plugins":
+      return Promise.resolve(mockOfficialPlugins);
+    case "set_official_plugin_enabled_cmd":
+      return Promise.resolve(null);
     case "list_running_cmd":
       return Promise.resolve([]);
     case "find_orphan_nodes_cmd":
@@ -2586,6 +2823,10 @@ function mockAllDefault(cmd: string) {
       return Promise.resolve(12345);
     case "stop_official_desktop_cmd":
       return Promise.resolve(null);
+    case "list_official_desktop_rollback_versions_cmd":
+      return Promise.resolve([]);
+    case "rollback_official_desktop_cmd":
+      return Promise.resolve("0.2.2-rc.5");
     default:
       return Promise.resolve(null);
   }
@@ -2659,7 +2900,8 @@ describe("首次使用引导（空状态）", () => {
     expect(screen.getByText("③ Profile")).toBeInTheDocument();
   });
 
-  it("运行环境与 DSH 均无、但已有 desktop Profile：中栏正常列出，③✓ 且④不高亮", async () => {
+  it("官方桌面端工作区：无运行环境也能用哨兵环境管理插件", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
     withOverrides({
       check_portable_runtime_cmd: () => Promise.resolve(false),
       check_portable_git_cmd: () => Promise.resolve("none"),
@@ -2668,8 +2910,8 @@ describe("首次使用引导（空状态）", () => {
         Promise.resolve([
           {
             name: "desktop",
-            profilesDir: "C:\Users\test\.dsh\profiles",
-            path: "C:\Users\test\.dsh\profiles\desktop",
+            profilesDir: "C:\\Users\\test\\.dsh\\profiles",
+            path: "C:\\Users\\test\\.dsh\\profiles\\desktop",
             pluginCount: 2,
             dataSize: 0,
             modified: "2026-10-01 08:00",
@@ -2679,17 +2921,29 @@ describe("首次使用引导（空状态）", () => {
           },
         ]),
     });
+    const user = userEvent.setup();
     render(<App />);
+    // 中栏 Profile 列表隐藏，直接进入桌面端详情
+    expect(document.querySelectorAll(".profile-item")).toHaveLength(0);
+    expect(screen.queryByText(/官方桌面客户端的 Profile/)).not.toBeInTheDocument();
+    expect(await screen.findByText("启动官方桌面")).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getAllByText("desktop").length).toBeGreaterThan(0);
+      expect(mockInvoke).toHaveBeenCalledWith("list_plugins", {
+        envId: "__desktop__",
+        profile: "desktop",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+      });
     });
-    expect(screen.getAllByText("官方桌面").length).toBeGreaterThan(0);
-    // desktop 是官方桌面端专属 Profile，不算「Profile 已就绪」
-    expect(screen.getByText(/官方桌面客户端的 Profile/)).toBeInTheDocument();
-    expect(screen.getByText("① 运行环境")).toBeInTheDocument();
-    expect(screen.getByText("② DSH")).toBeInTheDocument();
-    expect(screen.getByText("③ Profile").className).not.toContain("done");
-    expect(screen.getByText("④ 启动").className).not.toContain("current");
+    // 切到官方插件：同样用哨兵环境拉列表
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("list_official_plugins", {
+        envId: "__desktop__",
+        profile: "desktop",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+      });
+    });
+    expect(await screen.findByText("timer")).toBeInTheDocument();
   });
 
   it("环境与 Profile 均就绪：不再显示首跑指引", async () => {
@@ -2756,6 +3010,174 @@ describe("同名多来源 Profile 与体积回填竞态", () => {
   });
 });
 
+
+describe("官方自带插件（↔ 切换）", () => {
+  it("点击 ↔ 切到官方视图，加载官方组合包里的插件行", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("list_official_plugins", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("官方插件")).toBeInTheDocument();
+    });
+    expect(screen.getByText("DSH 自带组合包（共 1 个 / 2 行）")).toBeInTheDocument();
+    expect(screen.getByText("timer")).toBeInTheDocument();
+    expect(screen.getByText("@deepseek-ai/cordis-plugin-timer")).toBeInTheDocument();
+    // 第三方插件不再展示
+    expect(screen.queryByText("@michengai/dsh-codex-ui")).not.toBeInTheDocument();
+    // 官方视图不提供安装/更新/卸载
+    expect(screen.queryByText("安装插件")).not.toBeInTheDocument();
+    expect(screen.queryByText("卸载")).not.toBeInTheDocument();
+  });
+
+  it("默认显示已安装插件，切换后记住选择（重新打开仍保持）", async () => {
+    const user = userEvent.setup();
+    const first = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    const thirdTab = screen.getByRole("tab", { name: /已安装插件/ });
+    const officialTab = screen.getByRole("tab", { name: /官方插件/ });
+    expect(thirdTab).toHaveAttribute("aria-selected", "true");
+    expect(officialTab).toHaveAttribute("aria-selected", "false");
+    expect(localStorage.getItem("dshpm-plugin-scope-v2")).toBe("third");
+    // 切到官方插件 → 记住
+    await user.click(officialTab);
+    await waitFor(() => {
+      expect(localStorage.getItem("dshpm-plugin-scope-v2")).toBe("official");
+    });
+    first.unmount();
+    // 重新挂载应用：保持上次选择的官方插件
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: /官方插件/ })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(screen.getByRole("tab", { name: /已安装插件/ })).toHaveAttribute("aria-selected", "false");
+    // 切回已安装插件 → 同样记住
+    await user.click(screen.getByRole("tab", { name: /已安装插件/ }));
+    await waitFor(() => {
+      expect(localStorage.getItem("dshpm-plugin-scope-v2")).toBe("third");
+    });
+  });
+
+  it("停用中的官方插件点开关直接启用（不弹确认）", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("switch").length).toBe(3);
+    });
+    // 第三条 switch（experimental-x）默认停用 → 打开启用
+    await user.click(screen.getAllByRole("switch")[2]);
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_plugin_enabled_cmd", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+        rowId: "experimental-x",
+        moduleName: "@deepseek-ai/dsh-experimental-x",
+        enabled: true,
+      });
+    });
+    expect(screen.queryByText(/停用官方插件/)).not.toBeInTheDocument();
+  });
+
+  it("未启用的官方组合包也会列出，点组合包开关可整包启用；基础包锁定", async () => {
+    mockInvoke.mockImplementation(mockOfficialWithDisabledBundle);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(screen.getByText("dsh-experimental-auto-review")).toBeInTheDocument();
+    });
+    // 基础包开关锁定
+    expect(screen.getByLabelText("启停官方组合包 dsh-base")).toBeDisabled();
+    // 未启用组合包：行开关禁用，但整包开关可用
+    expect(screen.getByLabelText("启停官方组合包 dsh-experimental-auto-review")).toBeEnabled();
+    await user.click(screen.getByLabelText("启停官方组合包 dsh-experimental-auto-review"));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_bundle_enabled_cmd", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+        bundle: "@deepseek-ai/dsh-experimental-auto-review",
+        enabled: true,
+      });
+    });
+  });
+
+  it("点未启用组合包里的插件开关：确认后一次开启组合包并启用该插件", async () => {
+    mockInvoke.mockImplementation(mockOfficialWithDisabledBundle);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(screen.getByText("dsh-experimental-auto-review")).toBeInTheDocument();
+    });
+    // switches 顺序：base 包、timer 行、auto-review 包、auto-review 行
+    await user.click(screen.getAllByRole("switch")[3]);
+    expect(await screen.findByText("启用官方插件「auto-review」？")).toBeInTheDocument();
+    await user.click(screen.getByText("确认启用"));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_plugin_enabled_cmd", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+        rowId: "auto-review",
+        moduleName: "@deepseek-ai/dsh-experimental-auto-review",
+        enabled: true,
+      });
+    });
+  });
+
+  it("启用中的官方插件点开关先确认，再写停用", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("switch").length).toBe(3);
+    });
+    await user.click(screen.getAllByRole("switch")[1]);
+    expect(await screen.findByText("停用官方插件「timer」？")).toBeInTheDocument();
+    // 未确认前不写盘
+    expect(mockInvoke).not.toHaveBeenCalledWith(
+      "set_official_plugin_enabled_cmd",
+      expect.objectContaining({ rowId: "timer" }),
+    );
+    await user.click(screen.getByText("确认停用"));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_plugin_enabled_cmd", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+        rowId: "timer",
+        moduleName: "@deepseek-ai/cordis-plugin-timer",
+        enabled: false,
+      });
+    });
+  });
+});
 
 describe("重命名 Profile", () => {
   it("行内 ✏ → 弹窗 → 确认：调用 rename_profile_cmd 并迁移排序 key 与选中", async () => {

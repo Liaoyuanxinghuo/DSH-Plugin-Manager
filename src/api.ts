@@ -36,9 +36,11 @@ import type {
   PeerIssue,
   PluginInfo,
   PluginUpdate,
+  OfficialPluginInfo,
   ProfileInfo,
   RunningProcess,
   OfficialDesktopStatus,
+  DesktopRollbackVersion,
   ScanDirEntry,
   StartResult,
   UpdateInfo,
@@ -91,6 +93,35 @@ export const api = {
     invoke<ProfileInfo[]>("list_profiles", { envId }),
   listPlugins: (envId: string, profile: string, profilesDir: string) =>
     invoke<PluginInfo[]>("list_plugins", { envId, profile, profilesDirStr: profilesDir }),
+  /** 官方自带插件（官方组合包 insert 行） */
+  listOfficialPlugins: (envId: string, profile: string, profilesDir: string) =>
+    invoke<OfficialPluginInfo[]>("list_official_plugins", { envId, profile, profilesDirStr: profilesDir }),
+  /** 启停官方自带插件（写 profile 的 cordis.patch.yml） */
+  setOfficialPluginEnabled: (
+    envId: string,
+    profile: string,
+    profilesDir: string,
+    rowId: string,
+    moduleName: string,
+    enabled: boolean,
+  ) =>
+    invoke<void>("set_official_plugin_enabled_cmd", {
+      envId,
+      profile,
+      profilesDirStr: profilesDir,
+      rowId,
+      moduleName,
+      enabled,
+    }),
+  /** 启用 / 停用整个官方组合包（改 dsh.profile.bundles） */
+  setOfficialBundleEnabled: (envId: string, profile: string, profilesDir: string, bundle: string, enabled: boolean) =>
+    invoke<void>("set_official_bundle_enabled_cmd", {
+      envId,
+      profile,
+      profilesDirStr: profilesDir,
+      bundle,
+      enabled,
+    }),
   // M3 插件管理
   setPluginEnabled: (envId: string, profile: string, profilesDir: string, packageName: string, enabled: boolean) =>
     invoke<string[]>("set_plugin_enabled_cmd", { envId, profile, profilesDirStr: profilesDir, packageName, enabled }),
@@ -119,6 +150,12 @@ export const api = {
     invoke<number>("start_official_desktop_cmd", { customExe }),
   stopOfficialDesktop: () =>
     invoke<void>("stop_official_desktop_cmd"),
+  /** 官方桌面端可回退的历史版本列表 */
+  listOfficialDesktopRollbackVersions: () =>
+    invoke<DesktopRollbackVersion[]>("list_official_desktop_rollback_versions_cmd"),
+  /** 回退官方桌面端到指定历史版本（返回回退后的版本号） */
+  rollbackOfficialDesktop: (targetVersion: string) =>
+    invoke<string>("rollback_official_desktop_cmd", { targetVersion }),
   stopAllDsh: () => invoke<string[]>("stop_all_dsh_cmd"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   openUrl: (url: string) => invoke<void>("open_url_cmd", { url }),

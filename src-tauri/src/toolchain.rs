@@ -468,16 +468,43 @@ pub fn runtime_toolchain() -> Option<Toolchain> {
     })
 }
 
-/// 确保统一便携运行时就绪：node 24+ / npm / pnpm 全在 `%AppData%\dsh-plugin-manager\runtime\`。
-/// **不管用户系统有没有 Node，便携包必须装**——runtime 完整直接用，否则完整下载。
-/// 失败时报错，不再静默回退系统 Node（避免又出现「有 Node 没 pnpm」等不一致）。
+/// 系统 / 官方桌面端自带的可用工具链：node≥24 + npm.cmd + pnpm（不下载任何东西）
+fn system_toolchain() -> Option<Toolchain> {
+    let tc = probe();
+    if !tc.node.is_file() || !tc.npm.is_file() {
+        return None;
+    }
+    let major = node_major_of(&tc.node)?;
+    if major < 24 {
+        return None;
+    }
+    if tc.pnpm.as_deref().map(|p| p.is_file()).unwrap_or(false) {
+        Some(tc)
+    } else {
+        None
+    }
+}
+
+/// 本机是否有可用运行环境：便携运行时优先，其次系统 / 官方桌面自带的 Node≥24 + npm + pnpm。
+/// 用于「是否需要提示初始化便携环境」：确实没有可用 Node 工具链时才提示下载便携包。
+pub fn usable_toolchain() -> Option<Toolchain> {
+    runtime_toolchain().or_else(system_toolchain)
+}
+
+/// 确保统一运行时就绪：
+/// 1) 便携运行时已就绪 → 直接用；
+/// 2) 系统 / 官方桌面自带 Node≥24 + npm + pnpm 可用 → 直接用，不重复下载便携包；
+/// 3) 确实缺 Node / npm / pnpm → 下载完整便携包到 `%AppData%\dsh-plugin-manager\runtime\`。
 pub fn ensure(app: &tauri::AppHandle, registry: &str) -> Result<Toolchain, String> {
     if let Some(t) = runtime_toolchain() {
         return Ok(t);
     }
+    if let Some(t) = system_toolchain() {
+        return Ok(t);
+    }
     emit_log(
         app,
-        "便携运行时未就绪（缺 Node 24+ 或 pnpm，或 runtime 为空），开始下载完整便携包…",
+        "未检测到可用的 Node 24+ / npm / pnpm，开始下载便携运行时…",
         "stdout",
     );
     install_lts(app, registry).map_err(|e| {

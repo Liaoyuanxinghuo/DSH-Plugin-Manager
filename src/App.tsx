@@ -19,6 +19,7 @@ import type {
   PackVersionInfo,
   PluginInfo,
   PluginUpdate,
+  OfficialPluginInfo,
   ProfileInfo,
   ProfileNote,
   ProfileNotesMap,
@@ -32,6 +33,8 @@ import type {
   DshInstallResult,
   UpdateInfo,
   OfficialDesktopStatus,
+  DesktopRollbackVersion,
+  DesktopRollbackProgress,
 } from "./types";
 import "./App.css";
 
@@ -224,12 +227,180 @@ function BrowserPick({
 }
 
 /**
+ * 官方自带插件列表：按官方组合包分组。
+ * 组合包头可整包启用 / 停用（基础组合包锁定）；行可单独启停（组合包未启用时禁用）。
+ */
+function OfficialPluginList({
+  items,
+  loading,
+  error,
+  query,
+  onQuery,
+  busy,
+  onToggleRow,
+  onToggleBundle,
+}: {
+  items: OfficialPluginInfo[];
+  loading: boolean;
+  error: string;
+  query: string;
+  onQuery: (q: string) => void;
+  busy: boolean;
+  onToggleRow: (item: OfficialPluginInfo, enabled: boolean) => void;
+  onToggleBundle: (item: OfficialPluginInfo, enabled: boolean) => void;
+}) {
+  if (error) {
+    return <div className="empty official-error">{error}</div>;
+  }
+  const bundles = items.filter((i) => i.kind === "bundle");
+  const rowsOf = (bundle: string) => items.filter((i) => i.kind === "row" && i.bundle === bundle);
+  if (bundles.length === 0) {
+    return loading ? (
+      <div className="skeleton-list" aria-label="正在加载官方插件">
+        <div className="skeleton-row" />
+        <div className="skeleton-row" />
+        <div className="skeleton-row" />
+      </div>
+    ) : (
+      <div className="empty">该 Profile 未启用官方组合包，或当前 DSH 环境读不到组合包本体</div>
+    );
+  }
+  const q = query.trim().toLowerCase();
+  const groups = bundles
+    .map((b) => {
+      const rows = rowsOf(b.bundle);
+      const bundleHit = q
+        ? b.bundle.toLowerCase().includes(q) || b.name.toLowerCase().includes(q)
+        : false;
+      const matchedRows = q && !bundleHit
+        ? rows.filter(
+            (r) => r.id.toLowerCase().includes(q) || r.name.toLowerCase().includes(q),
+          )
+        : rows;
+      return { bundle: b, rows: matchedRows, show: !q || bundleHit || matchedRows.length > 0 };
+    })
+    .filter((g) => g.show);
+  return (
+    <>
+      <input
+        className="plugin-search"
+        type="search"
+        placeholder="搜索官方插件（组合包 / 行 id / 模块）..."
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        disabled={busy}
+      />
+      {groups.length === 0 ? (
+        <div className="empty">没有匹配「{query}」的官方插件</div>
+      ) : (
+        <div className="plugin-table official-groups">
+          {groups.map(({ bundle, rows }) => (
+            <div className="official-bundle" key={bundle.id}>
+              <div className="official-bundle-head">
+                <div className="plugin-main">
+                  <div className="plugin-name">
+                    {bundle.name}
+                    <span className="tag official">官方</span>
+                    {bundle.locked && <span className="tag note">基础</span>}
+                    {!bundle.bundleEnabled && <span className="tag off">未启用</span>}
+                  </div>
+                  <div className="plugin-spec">{bundle.bundle}</div>
+                </div>
+                <div className="plugin-actions">
+                  <button
+                    className={`switch ${bundle.bundleEnabled ? "on" : ""}`}
+                    role="switch"
+                    aria-checked={bundle.bundleEnabled}
+                    aria-label={`启停官方组合包 ${bundle.name}`}
+                    onClick={() => onToggleBundle(bundle, !bundle.bundleEnabled)}
+                    disabled={busy || bundle.locked}
+                    title={
+                      bundle.locked
+                        ? "基础组合包，停用会导致 profile 无法启动"
+                        : bundle.bundleEnabled
+                          ? "停用整个组合包"
+                          : "启用整个组合包"
+                    }
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                </div>
+              </div>
+              {rows.length === 0 ? (
+                <div className="official-empty-rows">（该组合包没有可展示的插件行）</div>
+              ) : (
+                <div className={`official-rows ${bundle.bundleEnabled ? "" : "off"}`}>
+                  {rows.map((row) => (
+                    <div
+                      className={`plugin-row ${row.disabled ? "disabled" : ""}`}
+                      key={`${row.bundle}#${row.id}`}
+                    >
+                      <div className="plugin-main">
+                        <div className="plugin-name">
+                          {row.id}
+                          {row.locked && <span className="tag hint">管理必需</span>}
+                          {row.disabled && <span className="tag off">已停用</span>}
+                          {!row.bundleEnabled && <span className="tag note">组合包未启用</span>}
+                        </div>
+                        <div className="plugin-spec">{row.name || "—"}</div>
+                      </div>
+                      <div className="plugin-actions">
+                        <button
+                          className={`switch ${row.bundleEnabled && !row.disabled ? "on" : ""}`}
+                          role="switch"
+                          aria-checked={row.bundleEnabled && !row.disabled}
+                          onClick={() => onToggleRow(row, !(row.bundleEnabled && !row.disabled))}
+                          disabled={busy || row.locked}
+                          title={
+                            row.locked
+                              ? "插件管理器运行所必需，禁止停用"
+                              : !row.bundleEnabled
+                                ? "启用该插件（会先启用所属组合包）"
+                                : row.disabled
+                                  ? "启用该官方插件"
+                                  : "停用该官方插件"
+                          }
+                        >
+                          <span className="switch-knob" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * profile 体积缓存的键。
  * Windows 路径大小写不敏感、尾部可能带分隔符，统一规范化后再比。
  */
 function profileSizeKey(name: string, profilesDir: string): string {
   return `${name.toLowerCase()}::${profilesDir.replace(/[\\/]+$/, "").toLowerCase()}`;
 }
+
+/** 桌面端哨兵环境 id（与后端 DESKTOP_ENV_ID 对齐）：desktop profile 没扫描到 dsh 本体时也能管理插件 */
+const DESKTOP_ENV_ID = "__desktop__";
+
+/** 插件管理范围记忆键：默认「已安装插件」，记住用户切换后的选择 */
+const PLUGIN_SCOPE_KEY = "dshpm-plugin-scope-v2";
+
+/** 前端伪环境：只用于把 desktop profile 的插件管理请求送进后端（后端按哨兵合成仅文件管理的环境） */
+const DESKTOP_PSEUDO_ENV: DshEnv = {
+  id: DESKTOP_ENV_ID,
+  name: "官方桌面端",
+  source: "ScanDir" as DshEnv["source"],
+  version: "—",
+  homeDir: "",
+  runCommand: "",
+  binPath: null,
+  scanProfilesDir: null,
+};
 
 export default function App() {
   const [envs, setEnvs] = useState<DshEnv[]>([]);
@@ -268,6 +439,23 @@ export default function App() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [pluginsLoading, setPluginsLoading] = useState(false);
   const [pluginQuery, setPluginQuery] = useState("");
+  // 插件管理范围：已安装（第三方）↔ 官方自带（官方组合包的行）
+  // 默认显示「已安装插件」并记住上次选择；v2 新键忽略历史版本存下的旧值，升级后首次也回到默认
+  const [pluginScope, setPluginScope] = useState<"third" | "official">(() => {
+    const saved = localStorage.getItem(PLUGIN_SCOPE_KEY);
+    return saved === "official" || saved === "third" ? saved : "third";
+  });
+  useEffect(() => {
+    localStorage.setItem(PLUGIN_SCOPE_KEY, pluginScope);
+  }, [pluginScope]);
+  const [officialPlugins, setOfficialPlugins] = useState<OfficialPluginInfo[]>([]);
+  const [officialLoading, setOfficialLoading] = useState(false);
+  const [officialError, setOfficialError] = useState("");
+  const [confirmOfficialOff, setConfirmOfficialOff] = useState<OfficialPluginInfo | null>(null);
+  const [confirmOfficialNeedBundle, setConfirmOfficialNeedBundle] =
+    useState<OfficialPluginInfo | null>(null);
+  const [confirmOfficialBundleOff, setConfirmOfficialBundleOff] =
+    useState<OfficialPluginInfo | null>(null);
   // 多实例：全部运行中的 DSH 进程（跨环境跨 profile）
   const [runnings, setRunnings] = useState<RunningProcess[]>([]);
   const [paths, setPaths] = useState<EnvPaths | null>(null);
@@ -354,7 +542,28 @@ export default function App() {
   const [rowMenu, setRowMenu] = useState<{ name: string; profilesDir: string } | null>(null);
   // 官方桌面版（DeepSeek Harness.exe）运行状态探测
   const [officialDesktopStatus, setOfficialDesktopStatus] = useState<OfficialDesktopStatus | null>(null);
-  const isDesktopProfile = selectedProfile.toLowerCase() === "desktop";
+  // 官方桌面端版本回退弹窗与进度
+  const [showRollback, setShowRollback] = useState(false);
+  const [rollbackVersions, setRollbackVersions] = useState<DesktopRollbackVersion[]>([]);
+  const [rollbackLoading, setRollbackLoading] = useState(false);
+  const [rollbackError, setRollbackError] = useState("");
+  const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackProgress, setRollbackProgress] = useState<DesktopRollbackProgress | null>(null);
+  // 左上角工作区切换：cli = 环境 × Profile 三栏；desktop = 只管理官方桌面端 desktop Profile（无中栏）
+  const [workspaceMode, setWorkspaceMode] = useState<"cli" | "desktop">(() => {
+    const saved = localStorage.getItem("dshpm-workspace-mode");
+    return saved === "cli" || saved === "desktop" ? saved : "desktop"; // 默认桌面端，记住上次选择
+  });
+  const isDesktopProfile = workspaceMode === "desktop";
+  // 记住 desktop Profile 的来源目录（扫描没出结果时也能直接发请求，后端按默认 DSH_HOME 兜底）
+  const [desktopDir, setDesktopDir] = useState<string>(() => localStorage.getItem("dshpm-desktop-dir") ?? "");
+  useEffect(() => {
+    localStorage.setItem("dshpm-workspace-mode", workspaceMode);
+  }, [workspaceMode]);
+  useEffect(() => {
+    if (desktopDir) localStorage.setItem("dshpm-desktop-dir", desktopDir);
+  }, [desktopDir]);
   // 启动前发现孤儿 node（同 bin.js × 同 profile，不在运行表）→ 严格匹配 + 手动确认
   const [orphanPrompt, setOrphanPrompt] = useState<{
     envId: string;
@@ -597,25 +806,27 @@ export default function App() {
       setProfilesReady(true);
 
       // 选中锚定：有则保住（name+目录优先），已消失才回退到第一个
+      // desktop 归「官方桌面端」工作区，不参与 CLI/Web 中栏的 Profile 选择
+      const selectable = finalList.filter((p) => p.name.toLowerCase() !== "desktop");
       const prevName = selectedProfileRef.current;
       const prevDir = selectedDirRef.current;
-      if (prevName) {
+      if (prevName && prevName.toLowerCase() !== "desktop") {
         const hit =
-          finalList.find((p) => p.name === prevName && p.profilesDir === prevDir) ??
-          finalList.find((p) => p.name === prevName);
+          selectable.find((p) => p.name === prevName && p.profilesDir === prevDir) ??
+          selectable.find((p) => p.name === prevName);
         if (hit) {
           setSelectedProfile(hit.name);
           setSelectedProfilesDir(hit.profilesDir);
-        } else if (finalList.length > 0) {
-          setSelectedProfile(finalList[0].name);
-          setSelectedProfilesDir(finalList[0].profilesDir);
+        } else if (selectable.length > 0) {
+          setSelectedProfile(selectable[0].name);
+          setSelectedProfilesDir(selectable[0].profilesDir);
         } else {
           setSelectedProfile("");
           setSelectedProfilesDir("");
         }
-      } else if (finalList.length > 0) {
-        setSelectedProfile(finalList[0].name);
-        setSelectedProfilesDir(finalList[0].profilesDir);
+      } else if (selectable.length > 0) {
+        setSelectedProfile(selectable[0].name);
+        setSelectedProfilesDir(selectable[0].profilesDir);
       }
     } catch (e) {
       setError(String(e));
@@ -638,13 +849,36 @@ export default function App() {
   /** 按 profile 名（可带目录提示）取来源目录，避免同名多来源时指到第一项 */
   const profileDirOf = useCallback(
     (name: string, dirHint?: string): string => {
-      const hint = dirHint ?? selectedProfilesDir;
+      const isDesk = name.toLowerCase() === "desktop";
+      const hint = dirHint ?? (isDesk ? desktopDir : selectedProfilesDir);
       const exact = profiles.find((x) => x.name === name && x.profilesDir === hint);
       if (exact) return exact.profilesDir;
       return profiles.find((x) => x.name === name)?.profilesDir ?? hint;
     },
-    [profiles, selectedProfilesDir],
+    [profiles, selectedProfilesDir, desktopDir],
   );
+
+  // 官方桌面端工作区的固定目标：desktop Profile（不依赖左栏环境，也不参与中栏选择）
+  const desktopProfile = profiles.find((p) => p.name.toLowerCase() === "desktop") ?? null;
+  const desktopProfileDir = desktopProfile?.profilesDir || desktopDir;
+  useEffect(() => {
+    if (desktopProfile && desktopProfile.profilesDir !== desktopDir) {
+      setDesktopDir(desktopProfile.profilesDir);
+    }
+  }, [desktopProfile, desktopDir]);
+
+  // 当前工作区实际操作的 env / profile / 目录：CLI 模式用选中项，桌面模式固定哨兵 + desktop
+  const activeProfile = isDesktopProfile ? "desktop" : selectedProfile;
+  const activeProfileDir = isDesktopProfile ? desktopProfileDir : selectedProfilesDir;
+  const envArg = isDesktopProfile ? DESKTOP_ENV_ID : selectedEnv;
+  const canOperateProfile = isDesktopProfile || (!!selectedProfile && !!selectedEnv);
+  // 桌面工作区：已探测完成但没找到官方桌面端程序（未安装 / 非默认安装路径）
+  const desktopMissing =
+    isDesktopProfile &&
+    !!officialDesktopStatus &&
+    !officialDesktopStatus.running &&
+    !officialDesktopStatus.exePath;
+  const DESKTOP_DOWNLOAD_URL = "https://www.deepseek.com/harness/";
 
   // profiles 的最新值引用：体积回填/流式扫描会频繁重建数组，
   // 下方 effect 只依赖「选中项是否已进列表」的布尔量，避免每次回填都重拉插件列表
@@ -661,27 +895,34 @@ export default function App() {
 
   // 加载插件列表（来源目录直接按当前 profile 推导，避免选中瞬间 state 未同步的竞态）
   useEffect(() => {
-    if (!selectedEnv || !selectedProfile) {
+    if (!canOperateProfile) {
       setPlugins([]);
       setPluginsLoading(false);
       setUpdates(null);
       return;
     }
-    const list = profilesRef.current;
-    const p =
-      list.find((x) => x.name === selectedProfile && x.profilesDir === selectedProfilesDir) ??
-      list.find((x) => x.name === selectedProfile);
-    if (!p) {
-      // 记住的 profile 不在当前合并列表中（来源目录未扫到）：静默跳过，不报错
-      setPlugins([]);
-      setPluginsLoading(false);
-      setUpdates(null);
-      return;
+    let pdir: string;
+    if (isDesktopProfile) {
+      // 桌面模式不看 profiles 列表（desktop 没扫到也能管理，目录空则由后端按默认 DSH_HOME 兜底）
+      pdir = activeProfileDir;
+    } else {
+      const list = profilesRef.current;
+      const p =
+        list.find((x) => x.name === selectedProfile && x.profilesDir === selectedProfilesDir) ??
+        list.find((x) => x.name === selectedProfile);
+      if (!p) {
+        // 记住的 profile 不在当前合并列表中（来源目录未扫到）：静默跳过，不报错
+        setPlugins([]);
+        setPluginsLoading(false);
+        setUpdates(null);
+        return;
+      }
+      pdir = p.profilesDir;
     }
     let alive = true; // 竞态守卫：快速切换 profile 时丢弃旧响应
     setPluginsLoading(true);
     api
-      .listPlugins(selectedEnv, selectedProfile, p.profilesDir)
+      .listPlugins(envArg, activeProfile, pdir)
       .then((r) => {
         if (alive) setPlugins(r);
       })
@@ -695,20 +936,67 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [selectedEnv, selectedProfile, selectedProfilesDir, selectedInList]);
+  }, [canOperateProfile, envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
+
+  // 加载官方自带插件（切到「官方」范围时才拉；官方组合包在本机 DSH 安装目录里）
+  useEffect(() => {
+    if (pluginScope !== "official") return;
+    if (!canOperateProfile) {
+      setOfficialPlugins([]);
+      setOfficialError("");
+      setOfficialLoading(false);
+      return;
+    }
+    let pdir: string;
+    if (isDesktopProfile) {
+      pdir = activeProfileDir;
+    } else {
+      const list = profilesRef.current;
+      const p =
+        list.find((x) => x.name === selectedProfile && x.profilesDir === selectedProfilesDir) ??
+        list.find((x) => x.name === selectedProfile);
+      if (!p) {
+        setOfficialPlugins([]);
+        setOfficialError("");
+        return;
+      }
+      pdir = p.profilesDir;
+    }
+    let alive = true;
+    setOfficialLoading(true);
+    setOfficialError("");
+    api
+      .listOfficialPlugins(envArg, activeProfile, pdir)
+      .then((r) => {
+        if (alive) setOfficialPlugins(r);
+      })
+      .catch((e) => {
+        if (alive) {
+          setOfficialPlugins([]);
+          setOfficialError(String(e));
+        }
+      })
+      .finally(() => {
+        if (alive) setOfficialLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pluginScope, canOperateProfile, envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
 
   // 加载路径（随环境 × profile 变化：文件入口对准当前选中的 profile 目录）
   useEffect(() => {
-    if (!selectedEnv) return;
-    const item = profilesRef.current.find(
-      (x) => x.name === selectedProfile && x.profilesDir === selectedProfilesDir,
-    );
-    const pdir = item?.profilesDir ?? selectedProfilesDir;
+    if (!envArg) return;
+    const pdir = isDesktopProfile
+      ? activeProfileDir
+      : profilesRef.current.find(
+          (x) => x.name === selectedProfile && x.profilesDir === selectedProfilesDir,
+        )?.profilesDir ?? selectedProfilesDir;
     api
-      .getEnvPaths(selectedEnv, selectedProfile, pdir)
+      .getEnvPaths(envArg, activeProfile, pdir)
       .then(setPaths)
       .catch(() => {});
-  }, [selectedEnv, selectedProfile, selectedProfilesDir, selectedInList]);
+  }, [envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
 
   // profile 体积异步回填：后端在列表出完之后才在后台线程统计（一个带 node_modules 的
   // profile 有数万文件，实测 16~21 秒），算好一条补一条 —— 列表本身不再被体积拖住。
@@ -798,6 +1086,16 @@ export default function App() {
       clearInterval(t);
     };
   }, [isDesktopProfile]);
+
+  // 官方桌面端版本回退进度事件
+  useEffect(() => {
+    const un = listen<DesktopRollbackProgress>("desktop-rollback-progress", (e) => {
+      setRollbackProgress(e.payload);
+    });
+    return () => {
+      un.then((f) => f()).catch(() => {});
+    };
+  }, []);
 
   // 关闭软件拦截：若有 DSH 在运行 → 阻止关闭并弹窗三选一
   useEffect(() => {
@@ -948,7 +1246,7 @@ export default function App() {
   useEffect(() => {
     if (autoStartDoneRef.current) return;
     if (!appSettings?.autoStartProfile) return;
-    if (!profilesReady || !selectedEnv || !selectedProfile) return;
+    if (!profilesReady || isDesktopProfile || !selectedEnv || !selectedProfile) return;
     // 只有「用户上次选中」的 profile 才自动启动；扫描锚定回退到第一项不算
     const storedProf = localStorage.getItem("dshpm-sel-profile") ?? "";
     if (!storedProf || selectedProfile !== storedProf) {
@@ -1101,6 +1399,46 @@ export default function App() {
     }
   };
 
+  // 打开官方桌面端版本回退弹窗：拉取可回退的历史版本
+  const openRollbackDialog = async () => {
+    setShowRollback(true);
+    setRollbackLoading(true);
+    setRollbackError("");
+    setRollbackProgress(null);
+    setRollbackVersions([]);
+    setRollbackTarget(null);
+    try {
+      const list = await api.listOfficialDesktopRollbackVersions();
+      setRollbackVersions(list);
+      setRollbackTarget(list[0]?.version ?? null);
+    } catch (e) {
+      setRollbackError(String(e));
+    } finally {
+      setRollbackLoading(false);
+    }
+  };
+
+  // 确认回退：后端负责停客户端、复用/下载官方安装包、校验签名并覆盖安装
+  const doRollbackOfficialDesktop = async () => {
+    if (!rollbackTarget || rollbackBusy) return;
+    setRollbackBusy(true);
+    setRollbackError("");
+    setRollbackProgress(null);
+    try {
+      const now = await api.rollbackOfficialDesktop(rollbackTarget);
+      setShowRollback(false);
+      const st = await api.getOfficialDesktopStatus().catch(() => null);
+      if (st) setOfficialDesktopStatus(st);
+      // 官方自带组合包随版本变化，刷新当前插件列表
+      await handleRefreshPlugins();
+      setInfo(`官方桌面端已回退到 v${now}`);
+    } catch (e) {
+      setRollbackError(String(e));
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
+
   // 拖拽排序：环境列表 / profile 列表（localStorage 持久化）
   const envReorder = useDragReorder(envs, (next) => {
     setEnvs(next);
@@ -1134,12 +1472,12 @@ export default function App() {
 
   // M3：检查插件更新（并行查询 npm）
   const handleCheckUpdates = async () => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setCheckingUpdates(true);
     setError("");
     setInfo("");
     try {
-      const list = await api.checkUpdates(selectedEnv, selectedProfile, profileDirOf(selectedProfile));
+      const list = await api.checkUpdates(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir));
       setUpdates(list);
       const n = list.filter((u) => u.updatable).length;
       setInfo(n > 0 ? `发现 ${n} 个插件有新版本` : "所有插件均为最新版本");
@@ -1151,31 +1489,134 @@ export default function App() {
     }
   };
 
-  // 单独重新检测当前选中的 profile 的插件状态与列表
+  // 单独重新检测当前选中的 profile 的插件状态与列表（按当前范围：第三方 / 官方）
   const handleRefreshPlugins = async () => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setRefreshingPlugins(true);
     try {
-      const pdir = profileDirOf(selectedProfile);
-      const list = await api.listPlugins(selectedEnv, selectedProfile, pdir);
-      setPlugins(list);
-      setInfo(`已刷新插件状态：共 ${list.length} 个插件`);
+      const pdir = profileDirOf(activeProfile, activeProfileDir);
+      if (pluginScope === "official") {
+        const list = await api.listOfficialPlugins(envArg, activeProfile, pdir);
+        setOfficialPlugins(list);
+        setOfficialError("");
+        setInfo(`已刷新官方插件：共 ${list.length} 个`);
+      } else {
+        const list = await api.listPlugins(envArg, activeProfile, pdir);
+        setPlugins(list);
+        setInfo(`已刷新插件状态：共 ${list.length} 个插件`);
+      }
     } catch (e) {
-      setError(String(e));
+      if (pluginScope === "official") {
+        setOfficialPlugins([]);
+        setOfficialError(String(e));
+      } else {
+        setError(String(e));
+      }
     } finally {
       setRefreshingPlugins(false);
     }
   };
 
-  // 启停开关（写 cordis.patch.yml）
-  const handleTogglePlugin = async (p: PluginInfo, enabled: boolean) => {
-    if (!selectedEnv || !selectedProfile) return;
+  // 切换管理范围：已安装/第三方插件 ↔ 官方自带插件（记忆由 useEffect 落盘）
+  const switchPluginScope = (next: "third" | "official") => {
+    setPluginScope(next);
+    setPluginQuery("");
+  };
+
+  // 启停官方自带插件（写 profile 的 cordis.patch.yml）
+  const applyOfficialToggle = async (op: OfficialPluginInfo, enabled: boolean) => {
+    if (!canOperateProfile) return;
+    const alsoBundle = enabled && !op.bundleEnabled;
     setBusy(true);
     setError("");
     try {
-      await api.setPluginEnabled(selectedEnv, selectedProfile, profileDirOf(selectedProfile), p.name, enabled);
+      await api.setOfficialPluginEnabled(
+        envArg,
+        activeProfile,
+        profileDirOf(activeProfile, activeProfileDir),
+        op.id,
+        op.name,
+        enabled,
+      );
+      const list = await api
+        .listOfficialPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir))
+        .catch(() => null);
+      if (list) {
+        setOfficialPlugins(list);
+        setOfficialError("");
+      }
+      pushToast(
+        enabled
+          ? alsoBundle
+            ? `已启用组合包 ${op.bundle} 与插件 ${op.id}`
+            : `已启用官方插件 ${op.id}`
+          : `已停用官方插件 ${op.id}`,
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 点官方插件开关：启用直接生效（组合包未启用时先确认整包开启）；停用先确认
+  const handleToggleOfficial = (op: OfficialPluginInfo, enabled: boolean) => {
+    if (!enabled) {
+      setConfirmOfficialOff(op);
+      return;
+    }
+    if (!op.bundleEnabled) {
+      setConfirmOfficialNeedBundle(op);
+      return;
+    }
+    void applyOfficialToggle(op, true);
+  };
+
+  // 启停整个官方组合包（改 profile 的 dsh.profile.bundles）
+  const applyOfficialBundleToggle = async (bundle: OfficialPluginInfo, enabled: boolean) => {
+    if (!canOperateProfile) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.setOfficialBundleEnabled(
+        envArg,
+        activeProfile,
+        profileDirOf(activeProfile, activeProfileDir),
+        bundle.bundle,
+        enabled,
+      );
+      const list = await api
+        .listOfficialPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir))
+        .catch(() => null);
+      if (list) {
+        setOfficialPlugins(list);
+        setOfficialError("");
+      }
+      pushToast(enabled ? `已启用官方组合包 ${bundle.name}` : `已停用官方组合包 ${bundle.name}`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleOfficialBundle = (bundle: OfficialPluginInfo, enabled: boolean) => {
+    if (!enabled) {
+      setConfirmOfficialBundleOff(bundle);
+      return;
+    }
+    void applyOfficialBundleToggle(bundle, true);
+  };
+
+  // 启停开关（写 cordis.patch.yml）
+  const handleTogglePlugin = async (p: PluginInfo, enabled: boolean) => {
+    if (!canOperateProfile) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.setPluginEnabled(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir), p.name, enabled);
       // 刷新列表
-      const list = await api.listPlugins(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).catch(() => null);
+      const list = await api.listPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).catch(() => null);
       if (list) setPlugins(list);
       pushToast(enabled ? `已启用 ${p.name}` : `已停用 ${p.name}`);
     } catch (e) {
@@ -1187,21 +1628,21 @@ export default function App() {
 
   // 更新单个插件到最新版
   const handleUpdatePlugin = async (p: PluginInfo, latest: string) => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setUpdatingName(p.name);
     setError("");
     setInfo(`正在更新 ${p.name} → ${latest}...`);
     try {
-      const r = await api.installPlugin(selectedEnv, selectedProfile, profileDirOf(selectedProfile), `${p.name}@${latest}`);
+      const r = await api.installPlugin(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir), `${p.name}@${latest}`);
       if (r.success) {
         setInfo(`已更新 ${p.name} → ${latest}`);
       } else {
         setError(`更新失败（退出码 ${r.exitCode ?? "?"}）：${r.summary}`);
       }
       // 刷新插件列表与更新信息
-      const list = await api.listPlugins(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).catch(() => null);
+      const list = await api.listPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).catch(() => null);
       if (list) setPlugins(list);
-      const up = await api.checkUpdates(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).catch(() => null);
+      const up = await api.checkUpdates(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).catch(() => null);
       if (up) setUpdates(up);
     } catch (e) {
       setError(String(e));
@@ -1212,20 +1653,20 @@ export default function App() {
 
   // 卸载插件（需二次确认）
   const doUninstall = async () => {
-    if (!selectedEnv || !selectedProfile || !confirmUninstall) return;
+    if (!canOperateProfile || !confirmUninstall) return;
     const name = confirmUninstall.name;
     setConfirmUninstall(null);
     setBusy(true);
     setError("");
     setInfo(`正在卸载 ${name}...`);
     try {
-      const r = await api.removePlugin(selectedEnv, selectedProfile, profileDirOf(selectedProfile), name);
+      const r = await api.removePlugin(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir), name);
       if (r.success) {
         setInfo(`已卸载 ${name}`);
       } else {
         setError(`卸载失败（退出码 ${r.exitCode ?? "?"}）：${r.summary}`);
       }
-      const list = await api.listPlugins(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).catch(() => null);
+      const list = await api.listPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).catch(() => null);
       if (list) setPlugins(list);
       setUpdates(null);
     } catch (e) {
@@ -1441,7 +1882,7 @@ export default function App() {
   // 新建 profile 的默认目标目录：当前选中 profile 所在的 profiles 目录；
   // 未选中任何 profile 时用官方默认 DSH_HOME/profiles（~/.dsh/profiles）
   const createDefaultDir =
-    (selectedProfile ? profileDirOf(selectedProfile) : "") || paths?.defaultProfilesDir || "";
+    (selectedProfile ? profileDirOf(activeProfile, activeProfileDir) : "") || paths?.defaultProfilesDir || "";
 
   // F12 打开开发者工具（生产包亦可用）
   useEffect(() => {
@@ -1494,7 +1935,7 @@ export default function App() {
         .then((s) => setGitStatus(s || "none"))
         .catch(() => setGitStatus("none"));
       setPortableBannerOpen(true);
-      setInfo(`✅ 便携环境就绪 — ${msg}`);
+      setInfo(`✅ 运行环境就绪 — ${msg}`);
     } catch (e) {
       setPortableReady(false);
       setError(`初始化便携环境失败：${e}（可更换 GitHub/npm 镜像后再次点「初始化环境」重试）`);
@@ -1589,12 +2030,12 @@ export default function App() {
 
   // M4：依赖健康检查
   const handleCheckDeps = async () => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setCheckingDeps(true);
     setError("");
     setInfo("");
     try {
-      const list = await api.checkDeps(selectedEnv, selectedProfile, profileDirOf(selectedProfile));
+      const list = await api.checkDeps(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir));
       setDeps(list);
       const missing = list.filter((d) => !d.installed).length;
       setInfo(missing > 0 ? `发现 ${missing} 个依赖缺失` : "依赖完整，全部已安装");
@@ -1608,18 +2049,18 @@ export default function App() {
 
   // M4：修复依赖（dsh plugin install = pnpm install）
   const handleFixDeps = async () => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setFixingDeps(true);
     setError("");
     setInfo("正在修复依赖（pnpm install）...");
     try {
-      const r = await api.fixDeps(selectedEnv, selectedProfile, profileDirOf(selectedProfile));
+      const r = await api.fixDeps(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir));
       if (r.success) {
         setInfo("依赖修复完成");
       } else {
         setError(`修复失败（退出码 ${r.exitCode ?? "?"}）：${r.summary}`);
       }
-      const list = await api.checkDeps(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).catch(() => null);
+      const list = await api.checkDeps(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).catch(() => null);
       if (list) setDeps(list);
     } catch (e) {
       setError(String(e));
@@ -1630,12 +2071,12 @@ export default function App() {
 
   // M4：扫描残留
   const handleScanJunk = async () => {
-    if (!selectedEnv || !selectedProfile) return;
+    if (!canOperateProfile) return;
     setScanningJunk(true);
     setError("");
     setInfo("");
     try {
-      const list = await api.scanJunk(selectedEnv, selectedProfile, profileDirOf(selectedProfile));
+      const list = await api.scanJunk(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir));
       setJunk(list);
       if (list.length === 0) setInfo("未发现可清理的残留缓存");
     } catch (e) {
@@ -1648,13 +2089,13 @@ export default function App() {
 
   // M4：清理残留（全部）
   const handleCleanJunk = async () => {
-    if (!selectedEnv || !selectedProfile || !junk || junk.length === 0) return;
+    if (!canOperateProfile || !junk || junk.length === 0) return;
     setCleaningJunk(true);
     setError("");
     setInfo("正在清理残留缓存...");
     try {
       const names = junk.map((j) => j.name);
-      const removed = await api.cleanJunk(selectedEnv, selectedProfile, profileDirOf(selectedProfile), names);
+      const removed = await api.cleanJunk(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir), names);
       setInfo(`已清理 ${removed.length} 项`);
       setJunk(null);
     } catch (e) {
@@ -1689,7 +2130,8 @@ export default function App() {
   // 板块帮助弹窗（"DSH 环境" / "Profiles" 的问号按钮）
   const [helpTopic, setHelpTopic] = useState<"envs" | "profiles" | null>(null);
 
-  const selectedEnvObj = envs.find((e) => e.id === selectedEnv) ?? null;
+  const selectedEnvObj =
+    envs.find((e) => e.id === selectedEnv) ?? (isDesktopProfile ? DESKTOP_PSEUDO_ENV : null);
   // 右栏标题的 DSH 版本：desktop profile 不依赖环境，固定显示「官方桌面版本」；否则用选中环境的版本号，未选中显示占位
   const dshVersionLabel = isDesktopProfile ? "官方桌面版本" : selectedEnvObj?.version || "未选中";
 
@@ -1699,7 +2141,7 @@ export default function App() {
     return !!e && !!e.runCommand.trim();
   };
   // 当前选中 env×profile 的运行实例（目录以列表解析为准，避免 selectedProfilesDir 为空时匹配失败）
-  const curPdir = profileDirOf(selectedProfile);
+  const curPdir = profileDirOf(activeProfile, activeProfileDir);
   const curRun =
     runnings.find(
       (r) =>
@@ -1733,6 +2175,28 @@ export default function App() {
         <div className="brand">
           <span className="logo">◈</span>
           <h1>DSH Manager</h1>
+          <div className="workspace-switch" role="tablist" aria-label="工作区切换">
+            <button
+              type="button"
+              role="tab"
+              aria-pressed={isDesktopProfile}
+              className={`ws-opt ${isDesktopProfile ? "active" : ""}`}
+              onClick={() => setWorkspaceMode("desktop")}
+              title="官方桌面端：只管理官方桌面客户端自带的 desktop Profile"
+            >
+              官方桌面端
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-pressed={!isDesktopProfile}
+              className={`ws-opt ${!isDesktopProfile ? "active" : ""}`}
+              onClick={() => setWorkspaceMode("cli")}
+              title="CLI / Web：选择环境与 Profile，启动并管理多个实例"
+            >
+              CLI / Web
+            </button>
+          </div>
         </div>
         <div className="topbar-actions">
           <button className="btn ghost" onClick={() => setShowSettings(true)} title="设置（镜像源 / DSH 下载目录）">
@@ -1756,12 +2220,12 @@ export default function App() {
           <button className="btn tiny" onClick={() => setInfo("")}>×</button>
         </div>
       )}
-      {needInit && (
+      {!isDesktopProfile && needInit && (
         <div className="banner warn">
           <span>
-            ⚡ 尚未初始化便携环境（
+            ⚡ 未检测到可用的运行环境（
             {[
-              portableReady === false && "Node.js LTS + pnpm",
+              portableReady === false && "Node.js 24+ / npm / pnpm",
               gitMissing && "Git（github:/git+ 依赖需要）",
             ]
               .filter(Boolean)
@@ -1785,10 +2249,10 @@ export default function App() {
           </button>
         </div>
       )}
-      {portableReady === true && !gitMissing && portableBannerOpen && (
+      {!isDesktopProfile && portableReady === true && !gitMissing && portableBannerOpen && (
         <div className="banner ready">
           <span>
-            ✅ 便携环境就绪：%AppData%\dsh-plugin-manager\runtime\
+            ✅ 运行环境就绪：Node.js + pnpm 可用
             {gitStatus === "system" ? "（Git 用系统自带）" : ""}
           </span>
           <button className="btn tiny" onClick={() => setPortableBannerOpen(false)}>×</button>
@@ -1803,8 +2267,133 @@ export default function App() {
         </div>
       )}
 
-      <main className="layout">
-        {/* 左：环境列表 */}
+      <main className={`layout${isDesktopProfile ? " desktop-mode" : ""}`}>
+        {/* 桌面工作区：左栏只放官方桌面端控制（无中栏 Profile 列表） */}
+        {isDesktopProfile && (
+          <section className="panel desktop-side">
+            <div className="panel-title">
+              <h2><Icon name="desktop" size={14} /> 官方桌面端</h2>
+              <span className="tag">desktop</span>
+            </div>
+            <div className="env-list desktop-side-body">
+              <div className={`desktop-card ${desktopMissing ? "missing" : officialDesktopStatus?.running ? "running" : "stopped"}`}>
+                <div className="desktop-app-head">
+                  <div className="desktop-app-icon">
+                    <Icon name="desktop" size={22} />
+                  </div>
+                  <div className="desktop-app-info">
+                    <div className="desktop-app-name">DeepSeek Harness</div>
+                    <div className="desktop-app-sub">官方桌面客户端</div>
+                  </div>
+                </div>
+
+                <div className="desktop-status-block">
+                  <div className="desktop-label">客户端状态</div>
+                  {officialDesktopStatus?.running ? (
+                    <span className="pill running desktop-pill" title={`官方桌面客户端正在运行（PID ${officialDesktopStatus.pid}）`}>
+                      ● 运行中（官方桌面）{officialDesktopStatus.pid ? ` PID ${officialDesktopStatus.pid}` : ""}
+                    </span>
+                  ) : (
+                    <span className="pill stopped desktop-pill">
+                      {desktopMissing ? "○ 未检测到客户端" : "○ 未运行"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="desktop-meta-row">
+                  <span className="desktop-meta-label">当前版本</span>
+                  <div className="desktop-version-row">
+                    <span className="desktop-version-val">
+                      {officialDesktopStatus?.version ? `v${officialDesktopStatus.version}` : "—"}
+                    </span>
+                    {officialDesktopStatus?.version && !desktopMissing && (
+                      <button
+                        className="btn tiny desktop-rollback-btn"
+                        onClick={() => void openRollbackDialog()}
+                        disabled={busy}
+                        title="查看可回退的历史版本并覆盖安装（不改动 desktop Profile）"
+                      >
+                        版本回退
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {officialDesktopStatus?.exePath && (
+                  <div className="desktop-meta-row" title={officialDesktopStatus.exePath}>
+                    <span className="desktop-meta-label">程序位置</span>
+                    <span className="desktop-meta-val">{officialDesktopStatus.exePath}</span>
+                  </div>
+                )}
+                {desktopProfileDir && (
+                  <div className="desktop-meta-row" title={desktopProfileDir}>
+                    <span className="desktop-meta-label">Profile 目录</span>
+                    <span className="desktop-meta-val">{desktopProfileDir}</span>
+                  </div>
+                )}
+
+                <div className="desktop-actions">
+                  {desktopMissing ? (
+                    <a
+                      className="btn primary desktop-btn"
+                      href={DESKTOP_DOWNLOAD_URL}
+                      onClick={(ev) => {
+                        ev.preventDefault();
+                        api.openUrl(DESKTOP_DOWNLOAD_URL).catch((x) => setError(String(x)));
+                      }}
+                      title="打开浏览器前往 DeepSeek Harness 官网下载"
+                    >
+                      <Icon name="download" /> 去官网下载
+                    </a>
+                  ) : officialDesktopStatus?.running ? (
+                    <button
+                      className="btn danger desktop-btn"
+                      onClick={handleStopOfficialDesktop}
+                      disabled={busy}
+                      title="停止运行中的官方桌面客户端（DeepSeek Harness.exe）"
+                    >
+                      ⏹ 停止官方桌面
+                    </button>
+                  ) : (
+                    <button
+                      className="btn primary desktop-btn"
+                      onClick={handleStartOfficialDesktop}
+                      disabled={busy}
+                      title="启动官方桌面客户端（DeepSeek Harness.exe）"
+                    >
+                      <Icon name="play" /> 启动官方桌面
+                    </button>
+                  )}
+                  {desktopProfileDir && (
+                    <button
+                      className="btn desktop-btn"
+                      onClick={() => api.openPath(desktopProfileDir).catch((x) => setError(String(x)))}
+                      title="打开官方桌面端 Profile 目录"
+                    >
+                      <Icon name="folder" /> 打开 Profile 目录
+                    </button>
+                  )}
+                </div>
+
+                <div className="desktop-note">
+                  <Icon name="info" size={13} />
+                  <span>
+                    {desktopMissing
+                      ? "未检测到官方桌面客户端（DeepSeek Harness.exe）。请前往官网下载安装，安装后切回本页即可管理 desktop 插件。"
+                      : officialDesktopStatus?.running
+                        ? "官方桌面端正在运行中。在此添加、卸载或切换插件开关，桌面端将通过文件监听（HMR）在线热重载，无需重启！"
+                        : officialDesktopStatus?.exePath
+                          ? "已检测到官方客户端程序。点击「启动官方桌面」即可打开。"
+                          : "正在检测官方桌面客户端…"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 左：环境列表（CLI / Web 工作区） */}
+        {!isDesktopProfile && (
         <section className="panel">
           <div className="panel-title">
             <h2>DSH 环境</h2>
@@ -1941,8 +2530,10 @@ export default function App() {
             })}
           </div>
         </section>
+        )}
 
         {/* 中：Profile 列表 */}
+        {!isDesktopProfile && (
         <section className="panel">
           <div className="panel-title">
             <h2>Profiles</h2>
@@ -2022,7 +2613,9 @@ export default function App() {
                 </div>
               </div>
             ))}
-            {profiles.map((p, i) => (
+            {profiles
+              .filter((p) => p.name.toLowerCase() !== "desktop")
+              .map((p, i) => (
               <div
                 key={`${p.name}::${p.profilesDir}`}
                 className={`profile-item drag-item ${p.name === selectedProfile ? "active" : ""}${profileReorder.dragCls(i)}`}
@@ -2224,6 +2817,7 @@ export default function App() {
             )}
           </div>
         </section>
+        )}
 
         {/* 右：详情与操作 */}
         <section className="panel wide">
@@ -2233,7 +2827,7 @@ export default function App() {
               DSH版本: <code>{dshVersionLabel}</code>
             </h2>
             <div className="profile-src" title={isDesktopProfile ? "此 Profile 归属于 DeepSeek Harness 官方桌面客户端" : "当前选中的 Profile"}>
-              Profile: <code>{selectedProfile || "未选中"}</code>
+              Profile: <code>{activeProfile || "未选中"}</code>
               {isDesktopProfile && (
                 <span
                   className="tag official"
@@ -2245,7 +2839,28 @@ export default function App() {
               )}
             </div>
           </div>
-          {!selectedEnv || !selectedProfile ? (
+          {desktopMissing ? (
+            <div className="final-card">
+              <div className="fc-title">⬇ 未检测到官方桌面客户端</div>
+              <div className="fc-desc">
+                本机没有扫描到 DeepSeek Harness 官方桌面端（DeepSeek Harness.exe）。请先下载安装，安装完成后切回本页即可直接管理 desktop 的插件。
+              </div>
+              <div className="fc-desc">
+                点击{" "}
+                <a
+                  className="ext-link"
+                  href={DESKTOP_DOWNLOAD_URL}
+                  onClick={(ev) => {
+                    ev.preventDefault();
+                    api.openUrl(DESKTOP_DOWNLOAD_URL).catch((x) => setError(String(x)));
+                  }}
+                >
+                  {DESKTOP_DOWNLOAD_URL}
+                </a>{" "}
+                （点击可打开浏览器跳转）去官网下载
+              </div>
+            </div>
+          ) : !canOperateProfile ? (
             <div className="final-card">
               <div className="fc-title">▶ 最后一步：选组合，启动</div>
               <div className="fc-desc">
@@ -2271,60 +2886,8 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* 启动控制：官方桌面版分流 vs 普通 Web profile 多实例 */}
-              {isDesktopProfile ? (
-                <div className="control-card">
-                  <div className="card-row">
-                    <div className="card-title" style={{ margin: 0 }}>
-                      官方桌面客户端控制
-                    </div>
-                    <div className="status-pill">
-                      {officialDesktopStatus?.running ? (
-                        <span className="pill running" title={`官方桌面客户端正在运行（PID ${officialDesktopStatus.pid}）`}>
-                          ● 运行中（官方桌面）{officialDesktopStatus.pid ? ` PID ${officialDesktopStatus.pid}` : ""}
-                        </span>
-                      ) : (
-                        <span className="pill stopped">○ 未运行</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="card-row actions">
-                    {officialDesktopStatus?.running ? (
-                      <button
-                        className="btn danger"
-                        onClick={handleStopOfficialDesktop}
-                        disabled={busy}
-                        title="停止运行中的官方桌面客户端（DeepSeek Harness.exe）"
-                      >
-                        ⏹ 停止官方桌面
-                      </button>
-                    ) : (
-                      <button
-                        className="btn primary"
-                        onClick={handleStartOfficialDesktop}
-                        disabled={busy}
-                        title="启动官方桌面客户端（DeepSeek Harness.exe）"
-                      >
-                        <Icon name="play" /> 启动官方桌面
-                      </button>
-                    )}
-                    <button
-                      className="btn"
-                      disabled={true}
-                      title="官方桌面版为本地桌面窗口程序，无需在浏览器中打开 Web 界面"
-                    >
-                      <Icon name="desktop" /> 已在官方桌面窗口运行
-                    </button>
-                  </div>
-                  <div className="run-hint">
-                    {officialDesktopStatus?.running
-                      ? "官方桌面端正在运行中。在此添加、卸载或切换插件开关，桌面端将通过文件监听（HMR）在线热重载，无需重启！"
-                      : officialDesktopStatus?.exePath
-                      ? `已检测到官方客户端程序：${officialDesktopStatus.exePath}。点击「启动官方桌面」即可打开。`
-                      : "未检测到已安装的 DeepSeek Harness.exe。若已安装，可点击启动或直接运行客户端。"}
-                  </div>
-                </div>
-              ) : (
+              {/* 启动控制：普通 Web profile 多实例（官方桌面端控制在左栏） */}
+              {!isDesktopProfile && (
                 <div className="control-card">
                   <div className="card-row">
                     <label className="check-row" title="开启后从 3080 起自动分配空闲端口，多实例互不冲突">
@@ -2456,7 +3019,7 @@ export default function App() {
                 <div className={`fold-body${foldHealth ? " collapsed" : ""}`}>
                   <div className="fold-inner">
                 <div className="card-row actions">
-                  <button className="btn tiny" onClick={handleCheckDeps} disabled={checkingDeps || (!selectedEnvObj?.runCommand && !isDesktopProfile) || !selectedProfile}>
+                  <button className="btn tiny" onClick={handleCheckDeps} disabled={checkingDeps || (!selectedEnvObj?.runCommand && !isDesktopProfile) || !activeProfile}>
                     {checkingDeps ? "检查中..." : <><Icon name="refresh" /> 依赖检查</>}
                   </button>
                   <button
@@ -2467,7 +3030,7 @@ export default function App() {
                   >
                     {fixingDeps ? "修复中..." : <><Icon name="gear" /> 修复依赖</>}
                   </button>
-                  <button className="btn tiny" onClick={handleScanJunk} disabled={scanningJunk || !selectedProfile}>
+                  <button className="btn tiny" onClick={handleScanJunk} disabled={scanningJunk || !activeProfile}>
                     {scanningJunk ? "扫描中..." : <><Icon name="broom" /> 扫描残留</>}
                   </button>
                   <button
@@ -2480,8 +3043,8 @@ export default function App() {
                   </button>
                   <button
                     className="btn tiny"
-                    onClick={() => setSessionFixTarget({ profile: selectedProfile, profilesDir: selectedProfilesDir })}
-                    disabled={!selectedProfile}
+                    onClick={() => setSessionFixTarget({ profile: activeProfile, profilesDir: activeProfileDir })}
+                    disabled={!activeProfile}
                     title="扫描并修复被高版本 DSH 写坏的会话（未知事件补 ignorable，自动备份可回滚）"
                   >
                     <><Icon name="broom" /> 会话修复</>
@@ -2533,24 +3096,57 @@ export default function App() {
 
               {/* 插件列表 */}
               <div className="control-card grow">
-                <div className="card-title">
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    已安装插件（{plugins.length}）
+                <div className="scope-tabs" role="tablist" aria-label="插件管理范围（第三方 ↔ 官方自带）">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pluginScope === "third"}
+                    className={`scope-tab ${pluginScope === "third" ? "active" : ""}`}
+                    onClick={() => switchPluginScope("third")}
+                    title="管理当前 Profile 下自行安装的第三方插件"
+                  >
+                    <Icon name="package" size={13} />
+                    <span>已安装插件</span>
+                    <span className="scope-count">{plugins.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pluginScope === "official"}
+                    className={`scope-tab ${pluginScope === "official" ? "active" : ""}`}
+                    onClick={() => switchPluginScope("official")}
+                    title="管理 DSH 官方自带组合包与插件"
+                  >
+                    <Icon name="gear" size={13} />
+                    <span>官方插件</span>
+                    <span className="scope-count">{officialPlugins.filter((p) => p.kind === "bundle").length}</span>
+                  </button>
+                </div>
+                <div className="plugin-scope-toolbar">
+                  <div className="plugin-scope-info">
+                    {pluginScope === "official" ? (
+                      <span className="official-scope-note">
+                        {`DSH 自带组合包（共 ${officialPlugins.filter((p) => p.kind === "bundle").length} 个 / ${officialPlugins.filter((p) => p.kind === "row").length} 行）`}
+                      </span>
+                    ) : (
+                      <span className="scope-hint">以下为当前 Profile 自行安装的第三方插件</span>
+                    )}
                     <button
                       className={`btn tiny ghost btn-icon-refresh ${refreshingPlugins ? "spinning" : ""}`}
                       onClick={handleRefreshPlugins}
-                      disabled={refreshingPlugins || !selectedEnv || !selectedProfile}
+                      disabled={refreshingPlugins || officialLoading || !canOperateProfile}
                       title="刷新插件列表与状态"
-                      style={{ padding: "0 4px", minWidth: 22, height: 20, fontSize: 13, lineHeight: "18px" }}
+                      aria-label="刷新插件列表"
                     >
                       <Icon name="refresh" size={12} />
                     </button>
-                  </span>
+                  </div>
+                  {pluginScope === "third" && (
                   <div className="title-actions">
                     <button
                       className="btn tiny"
                       onClick={() => setShowComplement(true)}
-                      disabled={!selectedEnv || !selectedProfile}
+                      disabled={!canOperateProfile}
                       title="从已有 profile / 在线整合包 / 本地整合包补齐缺失插件（同名不同版本不处理）"
                     >
                       ⧉ 插件补全
@@ -2558,7 +3154,7 @@ export default function App() {
                     <button
                       className="btn tiny"
                       onClick={handleCheckUpdates}
-                      disabled={checkingUpdates || !selectedEnvObj?.runCommand || plugins.length === 0}
+                      disabled={checkingUpdates || (!selectedEnvObj?.runCommand && !isDesktopProfile) || plugins.length === 0}
                       title="并行查询 npm，检查各插件是否有新版本"
                     >
                       {checkingUpdates ? "检查中..." : <><Icon name="refresh" /> 检查更新</>}
@@ -2586,8 +3182,20 @@ export default function App() {
                       <Icon name="plus" /> 安装插件
                     </button>
                   </div>
+                  )}
                 </div>
-                {plugins.length === 0 ? (
+                {pluginScope === "official" ? (
+                  <OfficialPluginList
+                    items={officialPlugins}
+                    loading={officialLoading}
+                    error={officialError}
+                    query={pluginQuery}
+                    onQuery={setPluginQuery}
+                    busy={busy}
+                    onToggleRow={handleToggleOfficial}
+                    onToggleBundle={handleToggleOfficialBundle}
+                  />
+                ) : plugins.length === 0 ? (
                   pluginsLoading ? (
                     <div className="skeleton-list" aria-label="正在加载插件">
                       <div className="skeleton-row" />
@@ -2752,30 +3360,30 @@ export default function App() {
       )}
 
       {/* 在线安装对话框 */}
-      {showInstall && selectedEnvObj && selectedProfile && (
+      {showInstall && selectedEnvObj && activeProfile && (
         <InstallDialog
           env={selectedEnvObj}
-          profile={selectedProfile}
-          profilesDir={profileDirOf(selectedProfile)}
+          profile={activeProfile}
+          profilesDir={profileDirOf(activeProfile, activeProfileDir)}
           initialTab={installTab}
           onClose={() => setShowInstall(false)}
           onInstalled={() => {
-            api.listPlugins(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).then(setPlugins).catch(() => {});
+            api.listPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).then(setPlugins).catch(() => {});
           }}
         />
       )}
 
       {/* 插件补全对话框 */}
-      {showComplement && selectedEnvObj && selectedProfile && (
+      {showComplement && selectedEnvObj && activeProfile && (
         <ComplementDialog
           env={selectedEnvObj}
-          profile={selectedProfile}
-          profilesDir={profileDirOf(selectedProfile)}
+          profile={activeProfile}
+          profilesDir={profileDirOf(activeProfile, activeProfileDir)}
           profiles={profiles}
           currentPlugins={plugins.map((p) => p.name)}
           onClose={() => setShowComplement(false)}
           onDone={() => {
-            api.listPlugins(selectedEnv, selectedProfile, profileDirOf(selectedProfile)).then(setPlugins).catch(() => {});
+            api.listPlugins(envArg, activeProfile, profileDirOf(activeProfile, activeProfileDir)).then(setPlugins).catch(() => {});
           }}
         />
       )}
@@ -2896,6 +3504,86 @@ export default function App() {
         </div>
       )}
 
+      {/* 官方桌面端版本回退弹窗 */}
+      {showRollback && (
+        <div className="modal-mask" onClick={() => !rollbackBusy && setShowRollback(false)}>
+          <div className="modal rollback-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>回退官方桌面端版本</h3>
+            <p className="modal-hint">
+              当前版本{" "}
+              <b>{officialDesktopStatus?.version ? `v${officialDesktopStatus.version}` : "未知"}</b>
+              。回退会停止官方桌面端，并用官方安装包覆盖程序目录，
+              <b>不会修改 desktop Profile 及相关数据</b>；旧版本自带的组合包与插件以该版本为准。
+            </p>
+            {rollbackLoading ? (
+              <div className="empty">正在读取可回退版本…</div>
+            ) : rollbackVersions.length === 0 && !rollbackError ? (
+              <div className="empty">没有可回退的旧版本</div>
+            ) : (
+              <div className="rollback-list" role="radiogroup" aria-label="可回退版本">
+                {rollbackVersions.map((v) => (
+                  <label
+                    key={v.version}
+                    className={`rollback-option ${rollbackTarget === v.version ? "active" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="rollback-version"
+                      checked={rollbackTarget === v.version}
+                      onChange={() => setRollbackTarget(v.version)}
+                      disabled={rollbackBusy}
+                    />
+                    <span className="rollback-ver">v{v.version}</span>
+                    <span className={`tag ${v.cached ? "ok" : "note"}`}>
+                      {v.cached
+                        ? "本地已缓存"
+                        : `需下载${v.size ? ` · 约 ${Math.round(v.size / 1_048_576)} MB` : ""}`}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {rollbackError && <div className="modal-err">{rollbackError}</div>}
+            {rollbackBusy && (
+              <div className="rollback-progress">
+                <div className="rollback-progress-text">
+                  {rollbackProgress?.message || "正在准备回退…"}
+                </div>
+                {typeof rollbackProgress?.percent === "number" && (
+                  <div className="rollback-bar">
+                    <span
+                      style={{
+                        width: `${Math.min(100, Math.max(0, rollbackProgress.percent))}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button
+                className="btn"
+                onClick={() => setShowRollback(false)}
+                disabled={rollbackBusy}
+              >
+                取消
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => void doRollbackOfficialDesktop()}
+                disabled={rollbackBusy || rollbackLoading || !rollbackTarget}
+              >
+                {rollbackBusy
+                  ? "回退中…"
+                  : rollbackTarget
+                    ? `确认回退到 v${rollbackTarget}`
+                    : "确认回退"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 卸载确认弹窗 */}
       {confirmUninstall && (
         <div className="modal-mask" onClick={() => setConfirmUninstall(null)}>
@@ -2911,6 +3599,104 @@ export default function App() {
               </button>
               <button className="btn danger" onClick={doUninstall} disabled={busy}>
                 {busy ? "卸载中..." : "确认卸载"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 启用「未启用组合包」里的插件：需先整包开启，确认后一次完成 */}
+      {confirmOfficialNeedBundle && (
+        <div className="modal-mask" onClick={() => !busy && setConfirmOfficialNeedBundle(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>启用官方插件「{confirmOfficialNeedBundle.id}」？</h3>
+            <p className="modal-hint">
+              该插件属于尚未启用的组合包 <code>{confirmOfficialNeedBundle.bundle}</code>。
+              启用它会先开启整个组合包，包内其他插件也会按默认状态一起加载。
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn"
+                onClick={() => setConfirmOfficialNeedBundle(null)}
+                disabled={busy}
+              >
+                取消
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  const op = confirmOfficialNeedBundle;
+                  setConfirmOfficialNeedBundle(null);
+                  void applyOfficialToggle(op, true);
+                }}
+                disabled={busy}
+              >
+                确认启用
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 停用官方插件确认（写 user patch，可能影响 DSH 启动） */}
+      {confirmOfficialOff && (
+        <div className="modal-mask" onClick={() => !busy && setConfirmOfficialOff(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>停用官方插件「{confirmOfficialOff.id}」？</h3>
+            <p className="modal-hint">
+              该插件来自 DSH 自带组合包 <code>{confirmOfficialOff.bundle}</code>。
+              停用只会在当前 Profile 的 <code>cordis.patch.yml</code> 写入一条 disabled 覆盖，
+              不改动 DSH 本体；若它是核心插件（会话、模型、工具等），DSH 可能无法启动，
+              可随时回到「官方插件」视图重新启用。
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setConfirmOfficialOff(null)} disabled={busy}>
+                取消
+              </button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  const op = confirmOfficialOff;
+                  setConfirmOfficialOff(null);
+                  void applyOfficialToggle(op, false);
+                }}
+                disabled={busy}
+              >
+                确认停用
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 停用官方组合包确认（整包停止加载） */}
+      {confirmOfficialBundleOff && (
+        <div className="modal-mask" onClick={() => !busy && setConfirmOfficialBundleOff(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>停用官方组合包「{confirmOfficialBundleOff.name}」？</h3>
+            <p className="modal-hint">
+              将从当前 Profile 的 <code>dsh.profile.bundles</code> 移除
+              <code>{confirmOfficialBundleOff.bundle}</code>，其下所有插件行都会停止加载。
+              不改动 DSH 本体与已安装依赖，可随时回到「官方插件」视图重新启用。
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn"
+                onClick={() => setConfirmOfficialBundleOff(null)}
+                disabled={busy}
+              >
+                取消
+              </button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  const b = confirmOfficialBundleOff;
+                  setConfirmOfficialBundleOff(null);
+                  void applyOfficialBundleToggle(b, false);
+                }}
+                disabled={busy}
+              >
+                确认停用
               </button>
             </div>
           </div>
@@ -3021,11 +3807,11 @@ export default function App() {
       )}
 
       {/* 导入对话框（完整 zip / 整合包） */}
-      {showImportDialog && selectedEnv && (
+      {showImportDialog && envArg && (
         <ImportDialog
-          envId={selectedEnv}
-          envName={envs.find((e) => e.id === selectedEnv)?.name ?? ""}
-          profilesDir={profileDirOf(selectedProfile)}
+          envId={envArg}
+          envName={selectedEnvObj?.name ?? ""}
+          profilesDir={profileDirOf(activeProfile, activeProfileDir)}
           onClose={() => setShowImportDialog(false)}
           onImported={refreshAfterImport}
           setGlobalError={(m) => setError(m)}
@@ -3035,10 +3821,10 @@ export default function App() {
 
       {/* 备注对话框（右键 profile） */}
       {/* 会话版本兼容修复（右键 profile → 会话修复） */}
-      {sessionFixTarget && selectedEnv && (
+      {sessionFixTarget && envArg && (
         <SessionFixDialog
-          envId={selectedEnv}
-          envVersion={envs.find((e) => e.id === selectedEnv)?.version ?? ""}
+          envId={envArg}
+          envVersion={selectedEnvObj?.version ?? ""}
           profile={sessionFixTarget.profile}
           onClose={() => setSessionFixTarget(null)}
           setGlobalInfo={setInfo}

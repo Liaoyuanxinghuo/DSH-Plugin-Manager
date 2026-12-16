@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>DSH Manager — 核心概念示意</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1280px; min-height: 682px; background: #0d131a; color: #dbe3ee;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 32px 40px 24px;
+    background-image: radial-gradient(circle at 10% 0%, rgba(47,191,143,.12), transparent 35%), radial-gradient(circle at 90% 100%, rgba(47,191,143,.08), transparent 35%);
+  }
+  .brand { display: flex; align-items: center; gap: 9px; color: #2fbf8f; font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+  .brand .logo { font-size: 18px; }
+  h1 { margin: 8px 0 0; font-size: 30px; line-height: 1.25; }
+  .sub { margin-top: 8px; color: #8b98a9; font-size: 14px; }
+  .section { margin-top: 20px; border: 1px solid #26303d; border-radius: 16px; background: rgba(22,29,38,.88); padding: 18px 22px 20px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .sec-title { font-size: 16px; font-weight: 700; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #1e3a31; color: #54d4a9; border: 1px solid #2a5145; }
+  .badge.gray { background: #202b37; color: #9fb0c2; border-color: #2b3948; }
+  .row { display: flex; align-items: stretch; gap: 12px; }
+  .node { flex: 1; border: 1px solid #2a3746; border-radius: 12px; background: #121a23; padding: 13px 15px; min-width: 0; }
+  .node.accent { border-color: #2c5a4a; background: linear-gradient(180deg, #172821 0%, #121c1a 100%); }
+  .node .n-title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+  .node .n-desc { font-size: 12px; color: #93a2b3; line-height: 1.65; }
+  .node .n-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; background: #202b37; color: #9fb0c2; border: 1px solid #2b3948; }
+  .tag.green { background: #1e3a31; color: #54d4a9; border-color: #2a5145; }
+  .arrow { flex: 0 0 86px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: #68788b; font-size: 11px; }
+  .arrow .line { width: 100%; height: 1px; background: linear-gradient(90deg, #334253, #2fbf8f); position: relative; }
+  .arrow .line::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 7px solid #2fbf8f; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+  .stack { flex: 1; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .mini { display: flex; align-items: center; gap: 8px; border: 1px solid #2a3746; border-radius: 9px; background: #121a23; padding: 8px 11px; font-size: 12px; color: #c8d3e0; }
+  .mini .dot { width: 7px; height: 7px; border-radius: 50%; background: #2fbf8f; flex-shrink: 0; }
+  .mini .dim { color: #7f8ea0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; margin-left: auto; }
+  .times { flex: 0 0 30px; display: flex; align-items: center; justify-content: center; font-size: 20px; color: #5f7185; }
+  .instance { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .instance b { color: #dbe3ee; font-weight: 700; }
+  .run-pill { font-size: 10.5px; color: #54d4a9; background: #1e3a31; border: 1px solid #2a5145; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+  .note { margin-top: 10px; font-size: 12px; color: #8291a3; line-height: 1.6; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: #657386; font-size: 11px; }
+  .foot b { color: #8b98a9; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="brand"><span class="logo">◈</span> DSH Manager</div>
+  <h1>核心概念：两个工作区，按需切换</h1>
+  <div class="sub">默认进入上次使用的工作区，切换后自动记忆状态（官方桌面端 ⇄ CLI / Web）</div>
+
+  <div class="section">
+    <div class="sec-head">
+      <span class="sec-title">工作区 1 · 官方桌面端</span>
+      <span class="badge">已安装官方客户端时使用</span>
+      <span class="badge gray">无需另装 Node.js / pnpm</span>
+    </div>
+    <div class="row">
+      <div class="node">
+        <div class="n-title">官方桌面端控制</div>
+        <div class="n-desc">检测客户端状态、版本与 Profile 目录；支持启动 / 停止，以及回退到历史版本。</div>
+        <div class="n-tags"><span class="tag green">状态检测</span><span class="tag">版本回退</span><span class="tag">启停控制</span></div>
+      </div>
+      <div class="arrow"><span>管理</span><div class="line"></div></div>
+      <div class="node accent">
+        <div class="n-title">desktop Profile</div>
+        <div class="n-desc">固定管理官方桌面端使用的 desktop Profile，不再显示中栏 Profile 列表。</div>
+        <div class="n-tags"><span class="tag green">已安装插件</span><span class="tag green">官方插件 18 包</span></div>
+      </div>
+      <div class="arrow"><span>复用</span><div class="line"></div></div>
+      <div class="node">
+        <div class="n-title">DeepSeek Harness 客户端</div>
+        <div class="n-desc">直接复用官方桌面端运行时；运行中修改插件可通过文件监听（HMR）在线热重载。</div>
+        <div class="n-tags"><span class="tag green">官方运行时</span><span class="tag">未安装时跳转官网</span></div>
+      </div>
+    </div>
+    <div class="note">未检测到客户端时显示官网下载引导；点击链接即可打开浏览器前往下载，安装后切回本页即可管理。</div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <span class="sec-title">工作区 2 · CLI / Web</span>
+      <span class="badge gray">多版本 × 多 Profile</span>
+      <span class="badge gray">独立进程 · 端口自动分配</span>
+    </div>
+    <div class="row">
+      <div class="stack">
+        <div class="mini"><span class="dot"></span>0.3.0-rc.2<span class="dim">手动添加</span></div>
+        <div class="mini"><span class="dot" style="background:#d29922"></span>0.2.2-rc.5<span class="dim">下载安装</span></div>
+        <div class="mini"><span class="dot" style="background:#4aa8ff"></span>Global CLI 0.1.0-rc.7<span class="dim">自动识别</span></div>
+      </div>
+      <div class="times">×</div>
+      <div class="stack">
+        <div class="mini"><span class="dot"></span>web<span class="dim">3 插件</span></div>
+        <div class="mini"><span class="dot" style="background:#d29922"></span>research<span class="dim">5 插件</span></div>
+        <div class="mini"><span class="dot" style="background:#8b98a9"></span>demo<span class="dim">0 插件</span></div>
+      </div>
+      <div class="arrow"><span>任意组合</span><div class="line"></div></div>
+      <div class="stack" style="flex:1.35">
+        <div class="mini instance"><span><b>web</b> @ 0.3.0-rc.2</span><span class="run-pill">● PID 24816 · :3080</span></div>
+        <div class="mini instance"><span><b>research</b> @ 0.2.2-rc.5</span><span class="run-pill">● PID 24820 · :3081</span></div>
+        <div class="mini instance"><span><b>demo</b> · 就绪</span><span class="dim">○ 未启动</span></div>
+      </div>
+    </div>
+    <div class="note">任意「DSH 环境 × Profile」都可自由组合并并行启动；缺少运行环境时，按提示一键初始化便携 Node.js / pnpm（不改动系统配置）。</div>
+  </div>
+
+  <div class="foot">
+    <span><b>DSH Manager</b> · 核心概念示意图</span>
+    <span>示意图 · 演示数据（不含真实用户信息 / 路径 / Token）</span>
+  </div>
+</body>
+</html>

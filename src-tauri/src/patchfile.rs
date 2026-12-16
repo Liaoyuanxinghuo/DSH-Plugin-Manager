@@ -453,6 +453,26 @@ pub fn is_plugin_disabled(content: &str, plugin_id: &str, package_name: Option<&
     }
 }
 
+/// 用户层**显式**写过的 disabled flag（None = 没写过）。
+/// 官方插件行用它判断「用户是否覆盖了组合包默认值」：
+/// 组合包默认禁用、用户没动 → 仍禁用；用户显式 `disabled: false` → 启用。
+pub fn explicit_row_flag(
+    content: &str,
+    plugin_id: &str,
+    package_name: Option<&str>,
+) -> Option<bool> {
+    let pid = plugin_id.trim();
+    if !pid.is_empty() {
+        if let Some(v) = last_row_flag(content, pid) {
+            return Some(v);
+        }
+    }
+    let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+    let entries = scan_entries(&lines);
+    find_last_match(&entries, pid, package_name)
+        .and_then(|e| find_disabled_line(&lines, e).map(|(_, v)| v.unwrap_or(true)))
+}
+
 /// 列出已禁用插件的 id 列表（market `readUserPatchState` 权威 + 条目兜底；
 /// 同 id 的最后 flag 为 false（强制启用）的不算禁用）
 pub fn list_disabled_ids(content: &str) -> Vec<String> {
@@ -640,18 +660,28 @@ pub fn package_patch_foreign_and_carriers(content: &str) -> (Vec<String>, Vec<St
     (foreign, carriers)
 }
 
-/// 解析 bundle patch 中 `insert:` 块内的条目，返回 (id, name) 列表。
+/// insert 块里的一行（组合包自带的插件行）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsertRow {
+    pub id: String,
+    pub name: Option<String>,
+    /// 该行在组合包 patch 里显式写的 disabled（None = 未声明）
+    pub disabled: Option<bool>,
+}
+
+/// 解析 bundle patch 中 `insert:` 块内的行（id / name / disabled）。
 /// 只收集 insert 列表里的行；顶层 `- id:` 覆盖项不算。
 /// 形如：
 ///   - insert:
-///       - id: dsh-market
-///         name: 'dshmarket'
+///       - id: session-title
+///         name: '@deepseek-ai/dsh-session-title'
 ///   - id: other        ← 顶层覆盖，忽略
-pub fn parse_insert_entries(content: &str) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
+pub fn parse_insert_rows(content: &str) -> Vec<InsertRow> {
+    let mut out: Vec<InsertRow> = Vec::new();
     let mut in_insert = false;
     let mut insert_dash_indent = 0usize;
-    let mut current: Option<(String, Option<String>)> = None;
+    let mut current: Option<InsertRow> = None;
+    let mut row_indent = 0usize;
     for line in content.lines() {
         let t = line.trim_start();
         if t.starts_with('#') {
@@ -686,19 +716,32 @@ pub fn parse_insert_entries(content: &str) -> Vec<(String, Option<String>)> {
             }
             let body = t.strip_prefix("-").unwrap_or(t).trim_start();
             let (id, name) = parse_id_name(body);
-            current = Some((id, name));
+            current = Some(InsertRow {
+                id,
+                name,
+                disabled: None,
+            });
+            row_indent = indent;
             continue;
         }
         if in_insert {
             if let Some(ref mut cur) = current {
-                if cur.0.is_empty() {
+                if cur.id.is_empty() {
                     if let Some(rest) = t.strip_prefix("id:") {
-                        cur.0 = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                        cur.id = rest.trim().trim_matches('"').trim_matches('\'').to_string();
                     }
                 }
-                if cur.1.is_none() {
+                if cur.name.is_none() {
                     if let Some(rest) = t.strip_prefix("name:") {
-                        cur.1 = Some(rest.trim().trim_matches('"').trim_matches('\'').to_string());
+                        cur.name = Some(rest.trim().trim_matches('"').trim_matches('\'').to_string());
+                    }
+                }
+                // 只认行属性层（id/name 同级，缩进至多 +2）的 disabled，
+                // 不把 config 内部的 disabled 当成行开关
+                if cur.disabled.is_none() && indent > row_indent && indent <= row_indent + 2 {
+                    if let Some(rest) = t.strip_prefix("disabled:") {
+                        let v = rest.trim().trim_matches('"').trim_matches('\'');
+                        cur.disabled = Some(v.eq_ignore_ascii_case("true"));
                     }
                 }
             }
@@ -707,8 +750,16 @@ pub fn parse_insert_entries(content: &str) -> Vec<(String, Option<String>)> {
     if let Some(cur) = current.take() {
         out.push(cur);
     }
-    out.retain(|(id, _)| !id.is_empty());
+    out.retain(|r| !r.id.is_empty());
     out
+}
+
+/// 解析 bundle patch 中 `insert:` 块内的条目，返回 (id, name) 列表。
+pub fn parse_insert_entries(content: &str) -> Vec<(String, Option<String>)> {
+    parse_insert_rows(content)
+        .into_iter()
+        .map(|r| (r.id, r.name))
+        .collect()
 }
 
 /// 从 npm 包名推导 cordis 服务 id（@scope/dsh-xxx → xxx；xxx → xxx）

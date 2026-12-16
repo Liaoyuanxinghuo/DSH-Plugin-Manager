@@ -5,7 +5,7 @@
 > 无需本地拥有任何环境,也无需手动安装DSH,开箱即用
 
 
-面向 **DSH** 的桌面管理工具（Tauri 2 + React 19 + TypeScript）。在图形界面中完成 DSH 多版本下载管理、Profile 管理(整合包管理)、插件安装与管理、**整合包（.dspack）导出 / 导入 / 市场**、多实例独立启动，无需手敲命令行。
+面向 **DSH** 的桌面管理工具（Tauri 2 + React 19 + TypeScript）。在图形界面中完成 DSH 多版本下载管理、Profile 管理(整合包管理)、插件安装与管理、**官方桌面端工作区（状态控制 / 版本回退）**、**整合包（.dspack）导出 / 导入 / 市场**、多实例独立启动，无需手敲命令行。
 
 
 
@@ -20,16 +20,22 @@
 
 ## 界面布局
 
-![三栏界面布局](docs/images/layout.png)
+工作区可在左上角一键切换（默认进入上次选择的工作区）：
 
+**CLI / Web 工作区**：左栏 DSH 环境 · 中栏 Profiles · 右栏详情与插件管理
 
+![CLI / Web 工作区三栏界面](docs/images/layout.png)
 
+**官方桌面端工作区**：左栏官方客户端控制 · 右栏固定管理 desktop Profile（图中为「官方插件」视图）
 
-| 区域 | 内容                                                   |
-| -- | ---------------------------------------------------- |
-| 左栏 | DSH 环境（每个 = 一个 DSH 程序本体，可多版本共存）                      |
-| 中栏 | Profiles（合并默认 `~/.dsh/profiles` + 扫描目录，不绑定任何 DSH 版本，可以管理整合包） |
-| 右栏 | 当前 Profile 的插件列表与操作、运行控制（启动 / 停止 / 重启 / 打开界面）        |
+![官方桌面端工作区](docs/images/desktop.png)
+
+| 工作区 | 区域与内容 |
+| -- | -- |
+| 官方桌面端 | 左栏：客户端状态 / 当前版本与「版本回退」/ 启停 / Profile 目录；右栏：desktop Profile 的插件管理（隐藏中栏 Profile 列表） |
+| CLI / Web | 左栏：DSH 环境；中栏：Profiles；右栏：当前 Profile 的插件列表与操作、运行控制（启动 / 停止 / 重启 / 打开界面） |
+
+> 以上配图均由 `docs/preview/` 中的界面代码渲染，使用合成演示数据，不含真实用户名、本机路径或 Token。
 
 ## 功能特性
 
@@ -46,7 +52,17 @@
 
 * **插件列表**：卸载 / 更新（检查 npm 新版本）/ 启用停用（拉杆开关，写 `cordis.patch.yml`）
 
+* **插件范围切换**：插件列表顶部双段 Tab「已安装插件 / 官方插件」（默认显示已安装插件并记住选择）；官方插件按官方组合包（`@deepseek-ai/*`，含安装自带但默认关闭的可选包）分组，支持**整包启用 / 停用**与**单行启停**；基础组合包与插件管理器必需插件锁定；DSH Desktop 的 `app.asar` 运行时同样可读
+
 * **版本豁免**：插件与当前 dsh runtime 的 `peerDependencies` 不兼容时，可显式授权豁免安装
+
+### 官方桌面端工作区
+
+* **自动检测与状态**：识别 DeepSeek Harness 官方桌面客户端，展示运行状态、当前版本、程序位置与 desktop Profile 目录；未检测到时显示官网下载引导（点击打开浏览器跳转）
+
+* **启停与热更新**：支持启动 / 停止官方桌面客户端；桌面模式隐藏中栏 Profile 列表，右栏固定管理 desktop Profile 插件，运行中修改插件可通过文件监听（HMR）在线热重载
+
+* **版本回退**：左栏列出可回退的历史版本；优先复用更新器缓存，否则从官方 CDN 下载并校验签名后覆盖安装。只替换程序目录，不改动 desktop Profile
 
 ### Profile 管理（整合包管理）
 
@@ -93,7 +109,7 @@
 
 * 环境与 Profile 列表**拖拽排序**（重启保留）
 
-* **记住上次选择**的 DSH 环境与 Profile
+* **记住上次选择**的 DSH 环境、Profile、工作区（官方桌面端 / CLI / Web）与插件范围（已安装插件 / 官方插件）
 
 * 左栏 / 中栏标题右侧 `?` 按钮提供板块使用说明
 
@@ -176,7 +192,7 @@
 ---
 ## 核心概念
 
-![任意 DSH 版本 × 任意 Profile 独立进程](docs/images/concept.png)
+![两个工作区与核心概念示意](docs/images/concept.png)
 
 
 
@@ -186,6 +202,10 @@
 * **Profile**：一套独立的插件集合与配置（`package.json` + `cordis.patch.yml`），类似 DSH 的 "配置档"。
 
 * **组合启动**：选中任意环境 + 任意 Profile → 启动。应用自动注入 `DSH_HOME` 指向该 Profile 的来源目录，实现任意版本加载任意来源的 Profile。
+
+* **官方桌面端工作区**：复用官方桌面客户端运行时，无需另装 Node.js / pnpm；固定管理 desktop Profile 的第三方插件与官方插件，并支持官方客户端启停与版本回退。
+
+* **CLI / Web 工作区**：通过 DSH 环境 × Profile 自由组合启动；缺少运行环境时可一键初始化便携 Node.js / pnpm（不改动系统配置）。
 
 
 
@@ -197,9 +217,9 @@
 
 
 
-1. **便携版单文件 exe**：`dsh-plugin-manager.exe`，绿色免安装，**单文件无 dll**，复制即用
+1. **便携版单文件 exe**：`dsh-manager.exe`，绿色免安装，**单文件无 dll**，复制即用
 
-2. **NSIS 安装器**：`bundle/nsis/dsh-plugin-manager_0.1.0_x64-setup.exe`，双击安装
+2. **NSIS 安装器**：`bundle/nsis/DSH Manager_<版本>_x64-setup.exe`，双击安装
 
 > 依赖系统 
 >
@@ -260,6 +280,14 @@ pnpm build
 
 pnpm tauri build
 ```
+
+### 重新生成 README 配图
+
+```
+python docs/gen_readme_images.py
+```
+
+脚本会把 `docs/preview/*.html`（纯代码界面 / 示意图，演示数据）通过本机 Chrome / Edge 无头模式渲染为 `docs/images/*.png`。
 
 ### 测试
 

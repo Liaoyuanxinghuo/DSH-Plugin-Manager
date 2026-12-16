@@ -1,8 +1,10 @@
 //! DSH Plugin Manager 应用入口与命令注册
 
 mod browsers;
+mod asar;
 mod buildpermit;
 mod complement;
+mod desktop_rollback;
 mod dsh_install;
 mod fsutil;
 mod ghnet;
@@ -11,6 +13,7 @@ mod market;
 mod models;
 mod npm;
 mod health;
+mod official;
 mod packforge;
 mod patchfile;
 mod portgit;
@@ -484,6 +487,10 @@ async fn get_env(state: State<'_, AppState>, env_id: String) -> Result<Option<Ds
             return Ok(Some(e.clone()));
         }
     }
+    // 哨兵环境（官方桌面端工作区）：免扫描，直接返回合成环境
+    if env_id == DESKTOP_ENV_ID {
+        return Ok(Some(desktop_pseudo_env()));
+    }
     // 兜底 scan_envs（spawn 探测版本）→ 阻塞线程池；锁不跨 await
     let manual = state.manual_envs.lock().unwrap().clone();
     let scans = state.scan_dirs.lock().unwrap().clone();
@@ -627,6 +634,25 @@ async fn list_profiles(state: State<'_, AppState>, env_id: String) -> Result<Vec
     }
 }
 
+/// 未扫描到 dsh 本体时的桌面端哨兵环境 id：
+/// 前端选中 desktop profile 且没有选中任何环境时传它，后端合成「仅文件管理」的伪环境，
+/// 让插件列表 / 启停 / 安装等不依赖 dsh 本体可执行文件的操作照常工作。
+pub const DESKTOP_ENV_ID: &str = "__desktop__";
+
+/// 桌面端伪环境：不绑定 dsh CLI（run_command 为空），只提供 profile 文件级操作
+fn desktop_pseudo_env() -> DshEnv {
+    DshEnv {
+        id: DESKTOP_ENV_ID.to_string(),
+        name: "官方桌面端".to_string(),
+        source: EnvSource::ScanDir,
+        version: "—".to_string(),
+        home_dir: scanner::default_dsh_home().to_string_lossy().to_string(),
+        run_command: String::new(),
+        bin_path: runner::find_official_desktop_exe(),
+        scan_profiles_dir: None,
+    }
+}
+
 fn get_env_inner(state: &State<'_, AppState>, env_id: &str) -> Result<DshEnv, String> {
     // 快路径：手动/扫描目录环境已在 state 中，避免每次全盘 scan_envs（会探测版本，卡 UI）
     {
@@ -634,6 +660,10 @@ fn get_env_inner(state: &State<'_, AppState>, env_id: &str) -> Result<DshEnv, St
         if let Some(e) = manual.iter().find(|e| e.id == env_id) {
             return Ok(e.clone());
         }
+    }
+    // 快路径：桌面端哨兵环境，免扫描（也避免未装 dsh 本体时直接报「环境不存在」）
+    if env_id == DESKTOP_ENV_ID {
+        return Ok(desktop_pseudo_env());
     }
     let scans = state.scan_dirs.lock().unwrap().clone();
     scanner::scan_envs(&state.manual_envs.lock().unwrap(), &scans)
@@ -691,6 +721,74 @@ async fn list_plugins(
     })
     .await
     .map_err(|e| format!("加载插件列表失败: {e}"))?
+}
+
+/// 列出官方自带插件（官方组合包 `@deepseek-ai/*` 的 insert 行）
+#[tauri::command]
+async fn list_official_plugins(
+    state: State<'_, AppState>,
+    env_id: String,
+    profile: String,
+    profiles_dir_str: String,
+) -> Result<Vec<official::OfficialPluginInfo>, String> {
+    let env = get_env_inner(&state, &env_id)?;
+    let profiles_dir = profiles_dir_arg(&profiles_dir_str, &env);
+    tauri::async_runtime::spawn_blocking(move || {
+        let profile_dir = profiles_dir.join(&profile);
+        if !profile_dir.is_dir() {
+            return Err(format!("profile 不存在: {profile}"));
+        }
+        official::list(&env, &profile, &profile_dir)
+    })
+    .await
+    .map_err(|e| format!("加载官方插件列表失败: {e}"))?
+}
+
+/// 启停官方自带插件：只写 profile 的 cordis.patch.yml（不动组合包本体）
+#[tauri::command]
+async fn set_official_plugin_enabled_cmd(
+    state: State<'_, AppState>,
+    env_id: String,
+    profile: String,
+    profiles_dir_str: String,
+    row_id: String,
+    module_name: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let env = get_env_inner(&state, &env_id)?;
+    let profiles_dir = profiles_dir_arg(&profiles_dir_str, &env);
+    tauri::async_runtime::spawn_blocking(move || {
+        let profile_dir = profiles_dir.join(&profile);
+        if !profile_dir.is_dir() {
+            return Err(format!("profile 不存在: {profile}"));
+        }
+        official::set_row_enabled(&env, &profile, &profile_dir, &row_id, &module_name, enabled)
+    })
+    .await
+    .map_err(|e| format!("设置官方插件失败: {e}"))?
+}
+
+/// 启用 / 停用整个官方组合包（改 profile 的 dsh.profile.bundles）
+#[tauri::command]
+async fn set_official_bundle_enabled_cmd(
+    state: State<'_, AppState>,
+    env_id: String,
+    profile: String,
+    profiles_dir_str: String,
+    bundle: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let env = get_env_inner(&state, &env_id)?;
+    let profiles_dir = profiles_dir_arg(&profiles_dir_str, &env);
+    tauri::async_runtime::spawn_blocking(move || {
+        let profile_dir = profiles_dir.join(&profile);
+        if !profile_dir.is_dir() {
+            return Err(format!("profile 不存在: {profile}"));
+        }
+        official::set_bundle_enabled(&env, &profile, &profile_dir, &bundle, enabled)
+    })
+    .await
+    .map_err(|e| format!("设置官方组合包失败: {e}"))?
 }
 
 /// 读取 profile 的 cordis.patch.yml 中禁用的插件 id
@@ -1555,14 +1653,44 @@ async fn get_official_desktop_status_cmd() -> Result<runner::OfficialDesktopStat
             None => (false, None),
         };
         let exe_path = runner::find_official_desktop_exe();
+        let version = exe_path
+            .as_deref()
+            .and_then(desktop_rollback::installed_desktop_version);
         Ok(runner::OfficialDesktopStatus {
             running,
             pid,
             exe_path,
+            version,
         })
     })
     .await
     .map_err(|e| format!("探测官方桌面端失败: {e}"))?
+}
+
+/// 列出官方桌面端可回退的历史版本（仅比当前安装版本旧的条目）
+#[tauri::command]
+async fn list_official_desktop_rollback_versions_cmd(
+) -> Result<Vec<desktop_rollback::DesktopRollbackVersion>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let current = desktop_rollback::current_desktop_version()
+            .ok_or_else(|| "未检测到官方桌面客户端或无法读取当前版本".to_string())?;
+        Ok(desktop_rollback::list_rollback_versions(Some(&current)))
+    })
+    .await
+    .map_err(|e| format!("读取可回退版本失败: {e}"))?
+}
+
+/// 回退官方桌面端到指定历史版本（只覆盖程序目录，不改动 desktop Profile）
+#[tauri::command]
+async fn rollback_official_desktop_cmd(
+    app: tauri::AppHandle,
+    target_version: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        desktop_rollback::rollback_official_desktop(&app, &target_version)
+    })
+    .await
+    .map_err(|e| format!("回退官方桌面端失败: {e}"))?
 }
 
 /// 启动官方桌面客户端
@@ -1865,11 +1993,12 @@ async fn set_settings_cmd(
 /// 项目仓库信息（关于 / 检查更新用）
 const PROJECT_REPO: &str = "Liaoyuanxinghuo/DSH-Plugin-Manager";
 
-/// 检测便携运行时是否已就绪（%AppData%\dsh-plugin-manager\runtime\ 内 Node≥24 + npm + pnpm）
+/// 检测本机是否有可用运行环境：便携运行时 或 系统/官方桌面自带 Node≥24 + npm + pnpm。
+/// 只有都找不到（确实缺 Node 之类）时才需要提示下载便携环境。
 /// 内部会逐个探测 node 版本（spawn 子进程）→ 阻塞线程池，不占主线程。
 #[tauri::command]
 async fn check_portable_runtime_cmd() -> bool {
-    tauri::async_runtime::spawn_blocking(|| toolchain::runtime_toolchain().is_some())
+    tauri::async_runtime::spawn_blocking(|| toolchain::usable_toolchain().is_some())
         .await
         .unwrap_or(false)
 }
@@ -3420,6 +3549,7 @@ async fn get_env_paths(
     };
     let env = match env {
         Some(e) => e,
+        None if env_id == DESKTOP_ENV_ID => desktop_pseudo_env(),
         None => {
             let manual = state.manual_envs.lock().unwrap().clone();
             let scans = state.scan_dirs.lock().unwrap().clone();
@@ -3498,6 +3628,9 @@ pub fn run() {
             rename_profile_cmd,
             open_devtools_cmd,
             list_plugins,
+            list_official_plugins,
+            set_official_plugin_enabled_cmd,
+            set_official_bundle_enabled_cmd,
             set_plugin_enabled_cmd,
             check_updates_cmd,
             get_settings_cmd,
@@ -3562,6 +3695,8 @@ pub fn run() {
             get_official_desktop_status_cmd,
             start_official_desktop_cmd,
             stop_official_desktop_cmd,
+            list_official_desktop_rollback_versions_cmd,
+            rollback_official_desktop_cmd,
         ])
         .setup(|app| {
             // 按物理像素设置窗口初始尺寸：避免高 DPI 缩放下逻辑尺寸被放大

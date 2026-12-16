@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>DSH Manager — 功能总览（示意图）</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1280px; min-height: 640px; background: #0d131a; color: #dbe3ee;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 34px 40px 26px;
+    background-image: radial-gradient(circle at 12% 0%, rgba(47,191,143,.12), transparent 36%), radial-gradient(circle at 92% 100%, rgba(47,191,143,.08), transparent 34%);
+  }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: #2fbf8f; font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+  .brand .logo { font-size: 18px; }
+  h1 { margin: 0; font-size: 30px; line-height: 1.25; letter-spacing: .01em; }
+  .sub { margin-top: 8px; color: #8b98a9; font-size: 14px; }
+  .ws-pills { display: flex; gap: 6px; padding: 4px; border: 1px solid #26303d; background: #111820; border-radius: 10px; }
+  .ws-pills span { padding: 5px 12px; font-size: 12px; color: #8b98a9; border-radius: 7px; }
+  .ws-pills span.on { background: #2fbf8f; color: #06251c; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card {
+    position: relative; background: linear-gradient(180deg, #18212b 0%, #151c25 100%);
+    border: 1px solid #26303d; border-radius: 14px; padding: 20px 20px 18px; min-height: 206px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.22); overflow: hidden;
+  }
+  .card::after { content: ""; position: absolute; right: -30px; top: -30px; width: 110px; height: 110px; border-radius: 50%; background: rgba(47,191,143,.07); }
+  .ic { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #20362f; color: #2fbf8f; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 17px; letter-spacing: .01em; }
+  .card p { margin: 0; color: #9aa8b8; font-size: 13px; line-height: 1.75; }
+  .chips { position: absolute; left: 20px; bottom: 16px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #202b37; color: #9fb0c2; border: 1px solid #2b3948; }
+  .chip.green { background: #1e3a31; color: #54d4a9; border-color: #285145; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; color: #657386; font-size: 11px; }
+  .foot b { color: #8b98a9; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <div class="brand"><span class="logo">◈</span> DSH Manager</div>
+      <h1>功能总览</h1>
+      <div class="sub">一个界面，统一管理 DeepSeek Harness 官方桌面端与 CLI / Web 工作区</div>
+    </div>
+    <div class="ws-pills"><span class="on">官方桌面端</span><span>CLI / Web</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="ic"><i data-icon="package:20"></i></div>
+      <h2>插件管理</h2>
+      <p>在线 / 本地安装、卸载、启停与更新检查；顶部双段 Tab 在「已安装插件」与「官方插件」之间切换，支持搜索与分组启停。</p>
+      <div class="chips"><span class="chip green">第三方插件</span><span class="chip green">官方组合包</span></div>
+    </div>
+
+    <div class="card">
+      <div class="ic"><i data-icon="desktop:20"></i></div>
+      <h2>官方桌面端工作区</h2>
+      <p>自动检测 DeepSeek Harness 客户端，展示运行状态与版本，支持启动 / 停止、打开 Profile 目录；桌面模式只管理 desktop Profile。</p>
+      <div class="chips"><span class="chip green">复用官方运行时</span><span class="chip">自动检测</span></div>
+    </div>
+
+    <div class="card">
+      <div class="ic"><i data-icon="refresh:20"></i></div>
+      <h2>官方桌面端版本回退</h2>
+      <p>列出可回退的历史版本，优先复用更新器缓存，否则从官方 CDN 下载并校验签名后覆盖安装；只替换程序目录，不改动 desktop Profile。</p>
+      <div class="chips"><span class="chip green">签名校验</span><span class="chip">不丢配置</span></div>
+    </div>
+
+    <div class="card">
+      <div class="ic"><i data-icon="folder:20"></i></div>
+      <h2>Profile 管理</h2>
+      <p>新建、扫描、导入、导出与打开目录；每个 Profile 独立保存插件与配置，可启动 / 停止并查看运行状态。</p>
+      <div class="chips"><span class="chip">多 Profile</span><span class="chip">独立配置</span></div>
+    </div>
+
+    <div class="card">
+      <div class="ic"><i data-icon="globe:20"></i></div>
+      <h2>DSH 环境与多实例</h2>
+      <p>自动识别全局 CLI，支持扫描本体与下载多版本；任意「DSH 版本 × Profile」组合启动，独立进程并行，端口自动分配。</p>
+      <div class="chips"><span class="chip green">多版本共存</span><span class="chip green">多实例并行</span></div>
+    </div>
+
+    <div class="card">
+      <div class="ic"><i data-icon="export:20"></i></div>
+      <h2>整合包与迁移</h2>
+      <p>将 Profile 配置与插件清单导出为 .dspack 整合包，在另一台电脑一键导入恢复；也可从已有 Profile 或整合包补齐缺失插件。</p>
+      <div class="chips"><span class="chip">导出 / 导入</span><span class="chip">插件补全</span></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span><b>DSH Manager</b> · 界面与功能示意图</span>
+    <span>示意图 · 演示数据（不含真实用户信息 / 路径 / Token）</span>
+  </div>
+<script src="_icons.js"></script>
+</body>
+</html>
