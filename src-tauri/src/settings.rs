@@ -29,6 +29,8 @@ pub struct Settings {
     pub auto_start_profile: bool,
     /// 用户手动添加的官方桌面端额外扫描目录（空 = 不追加；自动检测始终保留）
     pub official_desktop_dir: String,
+    /// 软件每次启动后自动启动官方桌面端（DeepSeek Harness）
+    pub auto_start_official_desktop: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             launch_on_boot: false,
             auto_start_profile: false,
             official_desktop_dir: String::new(),
+            auto_start_official_desktop: false,
         }
     }
 }
@@ -221,6 +224,7 @@ mod tests {
         assert!(raw.contains("\"npmRegistry\""));
         assert!(raw.contains("\"dshDownloadDir\""));
         assert!(raw.contains("\"officialDesktopDir\""));
+        assert!(raw.contains("\"autoStartOfficialDesktop\""));
         assert!(!raw.contains("npm_registry"));
     }
 }

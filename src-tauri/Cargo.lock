@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-manager"
-version = "0.3.50"
+version = "0.3.51"
 dependencies = [
  "dirs 6.0.0",
  "hmac",

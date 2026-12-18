@@ -1239,9 +1239,39 @@ export default function App() {
   // 每次软件启动生效一次；等待 Profile 扫描完成 + 选中恢复后触发，走「启动」按钮同一条链路
   const [appSettings, setAppSettings] = useState<Settings | null>(null);
   const autoStartDoneRef = useRef(false);
+  const autoStartOfficialDoneRef = useRef(false);
   useEffect(() => {
     api.getSettings().then((s) => setAppSettings(s ?? null)).catch(() => {});
   }, []);
+
+  // 启动后自动启动官方桌面端（设置：autoStartOfficialDesktop）
+  // 每次软件启动生效一次；已安装且未运行时拉起，未安装则静默跳过
+  useEffect(() => {
+    if (autoStartOfficialDoneRef.current) return;
+    if (!appSettings) return;
+    autoStartOfficialDoneRef.current = true;
+    if (!appSettings.autoStartOfficialDesktop) return;
+    void (async () => {
+      try {
+        const st = await api.getOfficialDesktopStatus().catch(() => null);
+        if (!st) return;
+        if (st.running) {
+          setInfo("官方桌面端已在运行，跳过自动启动");
+          return;
+        }
+        if (!st.exePath) {
+          setInfo("已开启启动后自动启动官方桌面端，但未检测到 DeepSeek Harness");
+          return;
+        }
+        const pid = await api.startOfficialDesktop(st.exePath);
+        const now = await api.getOfficialDesktopStatus().catch(() => null);
+        if (now) setOfficialDesktopStatus(now);
+        setInfo(`已自动启动官方桌面客户端（PID ${pid}）`);
+      } catch (e) {
+        setError(`自动启动官方桌面端失败：${String(e)}`);
+      }
+    })();
+  }, [appSettings]);
   useEffect(() => {
     if (autoStartDoneRef.current) return;
     if (!appSettings?.autoStartProfile) return;
@@ -4307,9 +4337,10 @@ function SettingsDialog({
   const [err, setErr] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [checking, setChecking] = useState(false);
-  // 启动行为：开机自启本软件 / 启动后自动启动选中的 Profile
+  // 启动行为：开机自启本软件 / 启动后自动启动选中的 Profile（CLI/Web）/ 自动启动官方桌面端
   const [launchOnBoot, setLaunchOnBoot] = useState(false);
   const [autoStartProfile, setAutoStartProfile] = useState(false);
+  const [autoStartOfficialDesktop, setAutoStartOfficialDesktop] = useState(false);
   // 拉杆即开即存：以「加载时的其他字段快照」提交，避免把未保存的镜像编辑一起带存
   const [settingsReady, setSettingsReady] = useState(false);
   const loadedSnapRef = useRef<{ npmRegistry: string; dshDownloadDir: string; githubMirror: string; githubMirrors: string[] }>({ npmRegistry: "", dshDownloadDir: "", githubMirror: "", githubMirrors: [] });
@@ -4344,6 +4375,7 @@ function SettingsDialog({
       setCustomMirrors(Array.isArray(s?.githubMirrors) ? s.githubMirrors : []);
       setLaunchOnBoot(!!s?.launchOnBoot);
       setAutoStartProfile(!!s?.autoStartProfile);
+      setAutoStartOfficialDesktop(!!s?.autoStartOfficialDesktop);
       loadedSnapRef.current = {
         npmRegistry: typeof s?.npmRegistry === "string" ? s.npmRegistry : "",
         dshDownloadDir: typeof s?.dshDownloadDir === "string" ? s.dshDownloadDir : "",
@@ -4358,7 +4390,7 @@ function SettingsDialog({
     setBusy(true);
     setErr("");
     try {
-      await api.setSettings(registry, downloadDir, githubMirror, customMirrors, launchOnBoot, autoStartProfile);
+      await api.setSettings(registry, downloadDir, githubMirror, customMirrors, launchOnBoot, autoStartProfile, autoStartOfficialDesktop);
       onSaved();
     } catch (e) {
       setErr(String(e));
@@ -4368,21 +4400,25 @@ function SettingsDialog({
   };
 
   // 拉杆即开即存：乐观更新 UI，写盘失败回滚到旧值并提示；其他字段用加载时快照提交（不带未保存的编辑）
-  const saveSwitch = async (patch: { launchOnBoot?: boolean; autoStartProfile?: boolean }) => {
+  const saveSwitch = async (patch: { launchOnBoot?: boolean; autoStartProfile?: boolean; autoStartOfficialDesktop?: boolean }) => {
     const lo = patch.launchOnBoot ?? launchOnBoot;
     const ap = patch.autoStartProfile ?? autoStartProfile;
+    const ao = patch.autoStartOfficialDesktop ?? autoStartOfficialDesktop;
     const prevLo = launchOnBoot;
     const prevAp = autoStartProfile;
+    const prevAo = autoStartOfficialDesktop;
     const snap = loadedSnapRef.current;
     if (patch.launchOnBoot !== undefined) setLaunchOnBoot(patch.launchOnBoot);
     if (patch.autoStartProfile !== undefined) setAutoStartProfile(patch.autoStartProfile);
+    if (patch.autoStartOfficialDesktop !== undefined) setAutoStartOfficialDesktop(patch.autoStartOfficialDesktop);
     setBusy(true);
     setErr("");
     try {
-      await api.setSettings(snap.npmRegistry, snap.dshDownloadDir, snap.githubMirror, snap.githubMirrors, lo, ap);
+      await api.setSettings(snap.npmRegistry, snap.dshDownloadDir, snap.githubMirror, snap.githubMirrors, lo, ap, ao);
     } catch (e) {
       setLaunchOnBoot(prevLo);
       setAutoStartProfile(prevAp);
+      setAutoStartOfficialDesktop(prevAo);
       setErr(String(e));
     } finally {
       setBusy(false);
@@ -4466,6 +4502,7 @@ function SettingsDialog({
             <button
               className={`switch ${launchOnBoot ? "on" : ""}`}
               role="switch"
+              aria-label="开机自动启动 DSH Manager"
               aria-checked={launchOnBoot}
               onClick={() => saveSwitch({ launchOnBoot: !launchOnBoot })}
               disabled={busy || !settingsReady}
@@ -4475,14 +4512,31 @@ function SettingsDialog({
           </div>
           <div className="settings-switch-row">
             <div>
-              <div className="settings-switch-label">启动后自动启动选中的 DSH x Profile</div>
-              <div className="settings-switch-desc">每次打开软件自动启动上次选中的 DSH x Profile 组合</div>
+              <div className="settings-switch-label">启动后自动启动选中的 DSH x Profile (CLI/Web)</div>
+              <div className="settings-switch-desc">每次打开软件自动启动上次选中的 DSH x Profile（CLI/Web）组合</div>
             </div>
             <button
               className={`switch ${autoStartProfile ? "on" : ""}`}
               role="switch"
+              aria-label="启动后自动启动选中的 DSH x Profile (CLI/Web)"
               aria-checked={autoStartProfile}
               onClick={() => saveSwitch({ autoStartProfile: !autoStartProfile })}
+              disabled={busy || !settingsReady}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+          <div className="settings-switch-row">
+            <div>
+              <div className="settings-switch-label">启动后自动启动官方桌面端</div>
+              <div className="settings-switch-desc">每次打开软件自动启动 DeepSeek Harness 官方桌面客户端（需已安装）</div>
+            </div>
+            <button
+              className={`switch ${autoStartOfficialDesktop ? "on" : ""}`}
+              role="switch"
+              aria-label="启动后自动启动官方桌面端"
+              aria-checked={autoStartOfficialDesktop}
+              onClick={() => saveSwitch({ autoStartOfficialDesktop: !autoStartOfficialDesktop })}
               disabled={busy || !settingsReady}
             >
               <span className="switch-knob" />

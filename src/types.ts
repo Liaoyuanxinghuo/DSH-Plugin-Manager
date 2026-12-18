@@ -93,8 +93,10 @@ export interface Settings {
   githubMirrors: string[];
   /** 开机自动启动本软件 */
   launchOnBoot: boolean;
-  /** 软件启动后自动启动当前选中的 Profile */
+  /** 软件启动后自动启动当前选中的 Profile（CLI/Web） */
   autoStartProfile: boolean;
+  /** 软件启动后自动启动官方桌面端（DeepSeek Harness） */
+  autoStartOfficialDesktop?: boolean;
   /** 手动添加的官方桌面端额外扫描目录（仅追加候选，自动检测始终保留） */
   officialDesktopDir?: string;
 }

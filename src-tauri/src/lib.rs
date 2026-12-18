@@ -1992,6 +1992,7 @@ async fn set_settings_cmd(
     github_mirrors: Option<Vec<String>>,
     launch_on_boot: Option<bool>,
     auto_start_profile: Option<bool>,
+    auto_start_official_desktop: Option<bool>,
 ) -> Result<(), String> {
     let saved = tauri::async_runtime::spawn_blocking(move || {
         settings::validate_registry(&npm_registry)?;
@@ -2006,6 +2007,8 @@ async fn set_settings_cmd(
         s.github_mirrors = settings::normalize_github_mirrors(&github_mirrors.unwrap_or_default())?;
         s.launch_on_boot = launch_on_boot.unwrap_or(s.launch_on_boot);
         s.auto_start_profile = auto_start_profile.unwrap_or(s.auto_start_profile);
+        s.auto_start_official_desktop =
+            auto_start_official_desktop.unwrap_or(s.auto_start_official_desktop);
         settings::save_settings(&s)?;
         Ok(s)
     })

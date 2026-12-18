@@ -236,6 +236,7 @@ export const api = {
     githubMirrors?: string[],
     launchOnBoot?: boolean,
     autoStartProfile?: boolean,
+    autoStartOfficialDesktop?: boolean,
   ) =>
     invoke<void>("set_settings_cmd", {
       npmRegistry,
@@ -244,6 +245,7 @@ export const api = {
       githubMirrors,
       launchOnBoot,
       autoStartProfile,
+      autoStartOfficialDesktop,
     }),
   listDshVersions: () => invoke<DshVersionInfo[]>("list_dsh_versions_cmd"),
   installDshVersion: (version: string, targetDir: string) =>

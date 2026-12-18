@@ -1750,6 +1750,76 @@ describe("M5 设置与 DSH 下载", () => {
         githubMirrors: [],
         launchOnBoot: false,
         autoStartProfile: false,
+        autoStartOfficialDesktop: false,
+      });
+    });
+  });
+
+  it("设置弹窗：文案标注 (CLI/Web)，并可开启启动后自动启动官方桌面端", async () => {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_settings_cmd") {
+        return Promise.resolve({
+          npmRegistry: "https://registry.npmmirror.com",
+          dshDownloadDir: "C:\\dsh-versions",
+          githubMirror: "https://ghfast.top",
+          githubMirrors: [],
+          launchOnBoot: false,
+          autoStartProfile: false,
+          autoStartOfficialDesktop: false,
+        });
+      }
+      if (cmd === "set_settings_cmd") return Promise.resolve(null);
+      return mockAllDefault(cmd);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByText("设置"));
+    expect(screen.getByText("启动后自动启动选中的 DSH x Profile (CLI/Web)")).toBeInTheDocument();
+    const officialSwitch = await screen.findByRole("switch", { name: "启动后自动启动官方桌面端" });
+    await waitFor(() => expect(officialSwitch).not.toBeDisabled());
+    expect(officialSwitch).toHaveAttribute("aria-checked", "false");
+    await user.click(officialSwitch);
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_settings_cmd", {
+        npmRegistry: "https://registry.npmmirror.com",
+        dshDownloadDir: "C:\\dsh-versions",
+        githubMirror: "https://ghfast.top",
+        githubMirrors: [],
+        launchOnBoot: false,
+        autoStartProfile: false,
+        autoStartOfficialDesktop: true,
+      });
+    });
+    expect(officialSwitch).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("已开启启动后自动启动官方桌面端：打开软件时自动拉起客户端", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "get_settings_cmd") {
+        return Promise.resolve({
+          npmRegistry: "https://registry.npmmirror.com",
+          dshDownloadDir: "C:\\dsh-versions",
+          githubMirror: "https://ghfast.top",
+          autoStartOfficialDesktop: true,
+        });
+      }
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({
+          running: false,
+          pid: null,
+          exePath: "E:\\software\\DSHD\\DeepSeek Harness.exe",
+          version: "0.2.2-rc.5",
+        });
+      }
+      if (cmd === "start_official_desktop_cmd") return Promise.resolve(4321);
+      if (cmd === "list_all_profiles") return Promise.resolve([]);
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("start_official_desktop_cmd", {
+        customExe: "E:\\software\\DSHD\\DeepSeek Harness.exe",
       });
     });
   });
