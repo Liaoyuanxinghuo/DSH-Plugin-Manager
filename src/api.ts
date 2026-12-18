@@ -146,6 +146,9 @@ export const api = {
   /** 官方桌面版客户端状态探测与控制 */
   getOfficialDesktopStatus: () =>
     invoke<OfficialDesktopStatus>("get_official_desktop_status_cmd"),
+  /** 手动添加/清除官方桌面端额外扫描目录（dir 为空表示清除；自动检测始终保留） */
+  setOfficialDesktopDir: (dir?: string | null) =>
+    invoke<OfficialDesktopStatus>("set_official_desktop_dir_cmd", { dir: dir ?? null }),
   startOfficialDesktop: (customExe?: string) =>
     invoke<number>("start_official_desktop_cmd", { customExe }),
   stopOfficialDesktop: () =>

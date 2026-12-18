@@ -95,6 +95,8 @@ export interface Settings {
   launchOnBoot: boolean;
   /** 软件启动后自动启动当前选中的 Profile */
   autoStartProfile: boolean;
+  /** 手动添加的官方桌面端额外扫描目录（仅追加候选，自动检测始终保留） */
+  officialDesktopDir?: string;
 }
 
 /** 已安装浏览器（「打开界面」下拉框用）；id 空串 = 系统默认浏览器 */
@@ -257,6 +259,8 @@ export interface OfficialDesktopStatus {
   exePath: string | null;
   /** 已安装的官方桌面端版本（读取不到时为空） */
   version?: string | null;
+  /** 手动添加的额外扫描目录（未设置时为 null） */
+  manualDir?: string | null;
 }
 
 /** 官方桌面端可回退的历史版本 */

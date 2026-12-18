@@ -1,6 +1,6 @@
 [package]
 name = "dsh-manager"
-version = "0.3.47"
+version = "0.3.50"
 description = "DSH Manager - 图形化 DSH 环境与插件管理工具"
 authors = ["dshpm"]
 edition = "2021"
@@ -28,6 +28,17 @@ thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 hmac = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+# 原生读取注册表 / 调用 WinTrust 签名校验（避免 powershell 被 360 等安全软件拦截）
+winreg = "0.55"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

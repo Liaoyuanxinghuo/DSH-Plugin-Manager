@@ -158,28 +158,9 @@ fn read_version_from_asar(exe_path: &str) -> Option<String> {
     None
 }
 
-/// 注册表卸载项里的 DisplayVersion（兜底）
+/// 注册表卸载项里的 DisplayVersion（兜底；原生读取注册表，不依赖 powershell）
 fn registry_desktop_version() -> Option<String> {
-    let script = r#"
-        $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*');
-        foreach ($r in $roots) {
-            $m = Get-ItemProperty $r -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'DeepSeek Harness' } | Select-Object -First 1;
-            if ($m -and $m.DisplayVersion) { Write-Output $m.DisplayVersion; exit 0 }
-        }
-    "#;
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    crate::winreg_scan::find_desktop_version()
 }
 
 /// 读取指定安装路径对应的官方桌面端版本
@@ -254,27 +235,9 @@ fn version_from_installer_filename(name: &str) -> Option<String> {
     }
 }
 
-fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
-
-/// 读取 exe 的 ProductName / ProductVersion（用于识别 updater 缓存里统一改名为 installer.exe 的安装包）
+/// 读取 exe 的 ProductName / ProductVersion（原生读版本资源，不调用 PowerShell）
 fn exe_product_info(path: &Path) -> Option<(String, String)> {
-    let script = format!(
-        "$i = Get-Item -LiteralPath {} -ErrorAction SilentlyContinue; if ($i) {{ Write-Output (($i.VersionInfo.ProductName) + \"`t\" + ($i.VersionInfo.ProductVersion)) }}",
-        ps_quote(&path.to_string_lossy())
-    );
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout);
-    let line = s.lines().next()?.trim();
-    let (name, ver) = line.split_once('\t')?;
-    Some((name.trim().to_string(), ver.trim().to_string()))
+    crate::winfileinfo::product_info(path)
 }
 
 /// 扫描本机已有的官方安装包缓存：版本号 -> 路径
@@ -339,25 +302,18 @@ fn manifest_entry(version: &str) -> Option<&'static ManifestEntry> {
 
 // ==================== 签名校验 / 下载 / 安装 ====================
 
-/// 校验安装包 Authenticode 签名：必须 Valid 且签发主体含 DeepSeek / 深度求索
+/// 校验安装包 Authenticode 签名：必须有效且签发主体含 DeepSeek / 深度求索。
+/// 原生 WinVerifyTrust 实现，不调用 PowerShell（避免被 360 等安全软件拦截）。
 pub fn verify_installer_signature(path: &Path) -> Result<(), String> {
-    let script = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath {} -ErrorAction SilentlyContinue; \
-         if ($s -and $s.Status -eq 'Valid' -and $s.SignerCertificate -and ($s.SignerCertificate.Subject -match 'DeepSeek|深度求索')) {{ Write-Output 'OK' }} \
-         else {{ $st = if ($s) {{ $s.Status }} else {{ 'Missing' }}; $sub = if ($s -and $s.SignerCertificate) {{ $s.SignerCertificate.Subject }} else {{ '' }}; Write-Output ('BAD|' + $st + '|' + $sub) }}",
-        ps_quote(&path.to_string_lossy())
-    );
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| format!("校验安装包签名失败: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if stdout.starts_with("OK") {
+    let subject = crate::winverify::verify_signature_subject(path).map_err(|e| {
+        format!("安装包数字签名校验未通过（{e}），已取消安装")
+    })?;
+    let lower = subject.to_ascii_lowercase();
+    if lower.contains("deepseek") || subject.contains("深度求索") {
         Ok(())
     } else {
         Err(format!(
-            "安装包数字签名校验未通过（{}），已取消安装",
-            if stdout.is_empty() { "未知原因" } else { stdout.as_str() }
+            "安装包数字签名主体不是 DeepSeek/深度求索（{subject}），已取消安装"
         ))
     }
 }

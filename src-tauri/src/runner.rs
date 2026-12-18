@@ -75,13 +75,9 @@ pub fn resolve_dsh_launcher(env: &DshEnv) -> Result<(String, String), String> {
             }
         }
     }
-    // PATH 中的 node（where node）全部
-    let out = crate::scanner::run_cmd("where node");
-    for line in out.stdout.lines() {
-        let p = PathBuf::from(line.trim());
-        if p.is_file() {
-            candidates.push(p);
-        }
+    // PATH 中的 node（原生扫描 PATH + PATHEXT，不 spawn where / cmd）
+    for p in crate::fsutil::which_all("node") {
+        candidates.push(p);
     }
     // 去重（保留首个出现）
     let mut seen: Vec<PathBuf> = Vec::new();
@@ -498,20 +494,20 @@ pub fn read_log_tail(log_path: &str, lines: usize) -> String {
     }
 }
 
-/// 停止 DSH 进程树（Windows taskkill /T /F）。
-/// 宽容判定：taskkill 对树中已退出的子进程会报 "could not be terminated"（噪音，退出码非 0）；
-/// 只要主 PID 不再存活，就视为已停止。
+/// 停止 DSH 进程树（原生 TerminateProcess 递归终止，不 spawn taskkill）。
+/// 宽容判定：子进程可能已先退出；只要主 PID 不再存活就视为已停止。
 pub fn stop_dsh(pid: u32) -> Result<(), String> {
-    let out = crate::scanner::run_cmd(&format!("taskkill /PID {pid} /T /F"));
-    if out.success || !is_pid_alive(pid) {
-        Ok(())
-    } else {
-        // 主进程仍存活：补一次强杀（不带 /T，避免子进程噪音干扰判定）
-        let out2 = crate::scanner::run_cmd(&format!("taskkill /PID {pid} /F"));
-        if out2.success || !is_pid_alive(pid) {
-            Ok(())
-        } else {
-            Err(format!("停止失败: {}", out2.stderr.trim()))
+    if !is_pid_alive(pid) {
+        return Ok(());
+    }
+    match crate::winproc::kill_tree(pid) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            if !is_pid_alive(pid) {
+                Ok(())
+            } else {
+                Err(format!("停止失败: {e}"))
+            }
         }
     }
 }
@@ -624,42 +620,14 @@ pub fn orphan_cmdline_match(cmdline: &str, binjs: &str, profile: &str) -> bool {
     norm(cmdline).contains(&norm(binjs))
 }
 
-/// 列出机器上的 node.exe 进程（PID + 命令行）。PowerShell WMI 查询，必须在阻塞线程池调用。
+/// 列出机器上的 node.exe 进程（PID + 命令行）。
+/// 原生 Toolhelp 快照 + NtQueryInformationProcess 读取命令行，不调用 PowerShell/WMI。
 fn list_node_processes() -> Vec<(u32, String)> {
-    use std::os::windows::process::CommandExt;
-    let out = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
-        ])
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output();
-    let text = match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
-        _ => return Vec::new(),
-    };
-    let val: serde_json::Value = match serde_json::from_str(text.trim()) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    let items: Vec<&serde_json::Value> = match &val {
-        serde_json::Value::Array(a) => a.iter().collect(),
-        serde_json::Value::Object(_) => vec![&val],
-        _ => Vec::new(),
-    };
-    items
+    let procs = crate::winproc::snapshot();
+    procs
         .into_iter()
-        .filter_map(|it| {
-            let pid = it.get("ProcessId")?.as_u64()? as u32;
-            let cmd = it
-                .get("CommandLine")
-                .and_then(|c| c.as_str())
-                .unwrap_or_default()
-                .to_string();
-            Some((pid, cmd))
-        })
+        .filter(|p| p.name.eq_ignore_ascii_case("node.exe"))
+        .filter_map(|p| crate::winproc::command_line(p.pid).map(|c| (p.pid, c)))
         .collect()
 }
 
@@ -723,6 +691,8 @@ pub struct OfficialDesktopStatus {
     pub exe_path: Option<String>,
     /// 已安装的官方桌面端版本（从 app.asar / 注册表读取，读不到为 None）
     pub version: Option<String>,
+    /// 用户手动添加的额外扫描目录（仅作为追加候选，自动检测始终保留）
+    pub manual_dir: Option<String>,
 }
 
 /// 探测当前系统中是否有正在运行的官方桌面客户端（DeepSeek Harness.exe 主进程）。
@@ -754,6 +724,87 @@ pub fn probe_official_desktop_running() -> Option<(u32, String)> {
 /// （启动状态轮询 / 官方插件列表 / 桌面伪环境都会查它）
 static OFFICIAL_DESKTOP_EXE_CACHE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// 清除官方桌面端 exe 探测缓存（手动添加/清除扫描目录后调用，确保立即按新配置重新探测）
+pub fn clear_official_desktop_exe_cache() {
+    if let Ok(mut g) = OFFICIAL_DESKTOP_EXE_CACHE.lock() {
+        *g = None;
+    }
+}
+
+fn has_official_desktop_exe_name(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("DeepSeek Harness.exe"))
+        .unwrap_or(false)
+}
+
+/// 在指定目录中查找 DeepSeek Harness.exe（目录直接包含 exe）
+fn find_exe_in_desktop_dir(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let direct = dir.join("DeepSeek Harness.exe");
+    if direct.is_file() {
+        return Some(direct.to_string_lossy().to_string());
+    }
+    // 极端情况下大小写/文件名不同：遍历一层兜底
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.is_file() && has_official_desktop_exe_name(&p) {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 校验并规范化用户手动指定的官方桌面端安装目录。
+/// 接受「安装目录」或「DeepSeek Harness.exe 路径」，返回规范化后的安装目录。
+pub fn resolve_official_desktop_dir(input: &str) -> Result<String, String> {
+    let raw = input.trim().trim_matches('"').trim();
+    if raw.is_empty() {
+        return Err("安装目录不能为空".to_string());
+    }
+    let p = Path::new(raw);
+    let dir = if p.is_dir() {
+        p.to_path_buf()
+    } else if p.is_file() && has_official_desktop_exe_name(p) {
+        p.parent()
+            .ok_or_else(|| "无法获取程序所在目录".to_string())?
+            .to_path_buf()
+    } else if !p.exists() {
+        return Err(format!("所选目录不存在：{raw}"));
+    } else {
+        return Err("请选择包含 DeepSeek Harness.exe 的安装目录".to_string());
+    };
+    if find_exe_in_desktop_dir(&dir).is_none() {
+        return Err(format!(
+            "所选目录中未找到 DeepSeek Harness.exe：{}",
+            dir.display()
+        ));
+    }
+    let abs = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let s = abs.to_string_lossy().to_string();
+    Ok(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+}
+
+/// 从手动添加的扫描目录中尝试找到 exe（配置里允许是目录或 exe 路径）。
+fn find_exe_in_manual_dir(raw: &str) -> Option<String> {
+    let t = raw.trim().trim_matches('"');
+    if t.is_empty() {
+        return None;
+    }
+    let p = Path::new(t);
+    if p.is_dir() {
+        find_exe_in_desktop_dir(p)
+    } else if p.is_file() && has_official_desktop_exe_name(p) {
+        Some(p.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 /// 查找系统中已安装的官方桌面客户端 exe 路径
 pub fn find_official_desktop_exe() -> Option<String> {
     if let Ok(g) = OFFICIAL_DESKTOP_EXE_CACHE.lock() {
@@ -780,38 +831,20 @@ fn find_official_desktop_exe_uncached() -> Option<String> {
         }
     }
 
-    // 2. 查注册表 Uninstall 列表中的 DeepSeek Harness 安装目录
-    let script = r#"
-        $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*');
-        foreach ($r in $roots) {
-            $m = Get-ItemProperty $r -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'DeepSeek Harness' } | Select-Object -First 1;
-            if ($m) {
-                if ($m.InstallLocation) {
-                    $p = Join-Path $m.InstallLocation 'DeepSeek Harness.exe';
-                    if (Test-Path $p) { Write-Output $p; exit 0 }
-                }
-                if ($m.DisplayIcon) {
-                    $icon = $m.DisplayIcon.Split(',')[0].Trim('"');
-                    if (Test-Path $icon) { Write-Output $icon; exit 0 }
-                }
-            }
-        }
-        exit 1
-    "#;
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .ok();
-    if let Some(o) = out {
-        if o.status.success() {
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if !s.is_empty() && Path::new(&s).is_file() {
-                return Some(s);
-            }
+    // 2. 用户手动添加的额外扫描目录（只追加候选，不排斥后续自动检测）
+    let manual = crate::settings::load_settings().official_desktop_dir;
+    if let Some(exe) = find_exe_in_manual_dir(&manual) {
+        return Some(exe);
+    }
+
+    // 3. 原生读取注册表 Uninstall / App Paths（不 spawn powershell，避免被 360 拦截）
+    if let Some(exe) = crate::winreg_scan::find_desktop_exe() {
+        if Path::new(&exe).is_file() {
+            return Some(exe);
         }
     }
 
-    // 3. 常见默认安装路径兜底
+    // 4. 常见默认安装路径兜底
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let p = Path::new(&local_app_data)
             .join("Programs")
@@ -819,6 +852,16 @@ fn find_official_desktop_exe_uncached() -> Option<String> {
             .join("DeepSeek Harness.exe");
         if p.is_file() {
             return Some(p.to_string_lossy().to_string());
+        }
+    }
+    for env_name in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(pf) = std::env::var(env_name) {
+            let p = Path::new(&pf)
+                .join("DeepSeek Harness")
+                .join("DeepSeek Harness.exe");
+            if p.is_file() {
+                return Some(p.to_string_lossy().to_string());
+            }
         }
     }
 
@@ -842,18 +885,19 @@ pub fn find_official_desktop_runtime() -> Option<(String, String)> {
     }
 }
 
-/// 停止官方桌面客户端（taskkill 整棵进程树）
+/// 停止官方桌面客户端（原生 TerminateProcess 整棵进程树，不 spawn taskkill）
 pub fn stop_official_desktop() -> Result<(), String> {
-    let pids = probe_official_desktop_running();
-    let out = crate::fsutil::hidden_command("taskkill")
-        .args(["/IM", "DeepSeek Harness.exe", "/T", "/F"])
-        .output()
-        .map_err(|e| format!("执行 taskkill 失败: {e}"))?;
-    if out.status.success() || pids.map(|(pid, _)| !is_pid_alive(pid)).unwrap_or(true) {
+    crate::winproc::kill_by_name("DeepSeek Harness.exe")?;
+    for _ in 0..12 {
+        if probe_official_desktop_running().is_none() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if probe_official_desktop_running().is_none() {
         Ok(())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("停止官方桌面端失败: {}", err.trim()))
+        Err("停止官方桌面端失败：进程仍在运行".to_string())
     }
 }
 
@@ -958,6 +1002,38 @@ mod tests {
     #[test]
     fn test_probe_official_desktop_running_no_panic() {
         let _ = probe_official_desktop_running();
+    }
+
+    #[test]
+    fn test_resolve_official_desktop_dir_requires_exe() {
+        let dir = std::env::temp_dir().join(format!(
+            "dshpm-desktop-dir-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 空目录应报错
+        assert!(resolve_official_desktop_dir(&dir.to_string_lossy()).is_err());
+        // 放入 exe 后应通过，并返回所在目录
+        let exe = dir.join("DeepSeek Harness.exe");
+        std::fs::write(&exe, b"stub").unwrap();
+        let resolved = resolve_official_desktop_dir(&dir.to_string_lossy()).unwrap();
+        assert_eq!(
+            Path::new(&resolved).canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
+        // 直接传 exe 路径也解析为所在目录
+        let resolved_exe = resolve_official_desktop_dir(&exe.to_string_lossy()).unwrap();
+        assert_eq!(resolved_exe, resolved);
+        // 手动扫描目录能找到 exe
+        assert!(find_exe_in_manual_dir(&dir.to_string_lossy())
+            .unwrap()
+            .to_lowercase()
+            .ends_with("deepseek harness.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     #[ignore]

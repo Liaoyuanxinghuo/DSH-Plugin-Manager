@@ -24,6 +24,9 @@ mod profile_io;
 mod runner;
 mod runlog;
 mod winproc;
+mod winreg_scan;
+mod winfileinfo;
+mod winverify;
 mod scanner;
 mod webauth;
 
@@ -1643,28 +1646,61 @@ async fn stop_all_dsh_cmd(state: State<'_, AppState>) -> Result<Vec<String>, Str
     Ok(failed)
 }
 
+fn official_desktop_status_snapshot() -> runner::OfficialDesktopStatus {
+    let running_info = runner::probe_official_desktop_running();
+    let (running, pid) = match running_info {
+        Some((p, _)) => (true, Some(p)),
+        None => (false, None),
+    };
+    let exe_path = runner::find_official_desktop_exe();
+    let version = exe_path
+        .as_deref()
+        .and_then(desktop_rollback::installed_desktop_version);
+    let manual = settings::load_settings().official_desktop_dir;
+    let manual = manual.trim();
+    runner::OfficialDesktopStatus {
+        running,
+        pid,
+        exe_path,
+        version,
+        manual_dir: if manual.is_empty() {
+            None
+        } else {
+            Some(manual.to_string())
+        },
+    }
+}
+
 /// 获取官方桌面版运行状态与已安装 exe 路径
 #[tauri::command]
 async fn get_official_desktop_status_cmd() -> Result<runner::OfficialDesktopStatus, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let running_info = runner::probe_official_desktop_running();
-        let (running, pid) = match running_info {
-            Some((p, _)) => (true, Some(p)),
-            None => (false, None),
+    tauri::async_runtime::spawn_blocking(official_desktop_status_snapshot)
+        .await
+        .map_err(|e| format!("探测官方桌面端失败: {e}"))
+}
+
+/// 手动添加 / 清除官方桌面端「额外扫描目录」。
+/// 仅作为自动检测之外的追加候选（进程 → 手动目录 → 注册表 → 默认路径），不会只扫描该目录。
+/// `dir` 传 None / 空字符串表示清除手动目录，自动检测照常工作。
+#[tauri::command]
+async fn set_official_desktop_dir_cmd(
+    dir: Option<String>,
+) -> Result<runner::OfficialDesktopStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut s = settings::load_settings();
+        let normalized = match dir.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => {
+                Some(runner::resolve_official_desktop_dir(raw)?)
+            }
+            _ => None,
         };
-        let exe_path = runner::find_official_desktop_exe();
-        let version = exe_path
-            .as_deref()
-            .and_then(desktop_rollback::installed_desktop_version);
-        Ok(runner::OfficialDesktopStatus {
-            running,
-            pid,
-            exe_path,
-            version,
-        })
+        s.official_desktop_dir = normalized.unwrap_or_default();
+        settings::save_settings(&s)?;
+        runner::clear_official_desktop_exe_cache();
+        Ok(official_desktop_status_snapshot())
     })
     .await
-    .map_err(|e| format!("探测官方桌面端失败: {e}"))?
+    .map_err(|e| format!("保存官方桌面端扫描目录失败: {e}"))?
 }
 
 /// 列出官方桌面端可回退的历史版本（仅比当前安装版本旧的条目）
@@ -3693,6 +3729,7 @@ pub fn run() {
             init_portable_runtime_cmd,
             check_portable_git_cmd,
             get_official_desktop_status_cmd,
+            set_official_desktop_dir_cmd,
             start_official_desktop_cmd,
             stop_official_desktop_cmd,
             list_official_desktop_rollback_versions_cmd,

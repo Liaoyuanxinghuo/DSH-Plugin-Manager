@@ -75,21 +75,6 @@ pub fn runtime_dir() -> PathBuf {
         .join("runtime")
 }
 
-/// 静默执行命令并捕获 stdout（无黑框）
-fn run_capture(program: &str) -> String {
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", program]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-    cmd.output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default()
-}
-
 /// 探测当前机器上的 node/npm/pnpm（只探测，不安装、不改系统）
 pub fn probe() -> Toolchain {
     let mut node: Option<PathBuf> = None;
@@ -130,15 +115,9 @@ pub fn probe() -> Toolchain {
             }
         }
     }
-    // 3) PATH 中的 node（where node）最后兜底
+    // 3) PATH 中的 node 最后兜底（原生 PATH/PATHEXT 扫描，不 spawn where）
     if node.is_none() {
-        for line in run_capture("where node").lines() {
-            let p = PathBuf::from(line.trim());
-            if p.is_file() {
-                node = Some(p);
-                break;
-            }
-        }
+        node = crate::fsutil::which("node").filter(|p| p.is_file());
     }
 
     let node = node.unwrap_or_default();
@@ -159,13 +138,7 @@ pub fn probe() -> Toolchain {
         }
     }
     if pnpm.is_none() {
-        for line in run_capture("where pnpm").lines() {
-            let p = PathBuf::from(line.trim());
-            if p.is_file() {
-                pnpm = Some(p);
-                break;
-            }
-        }
+        pnpm = crate::fsutil::which("pnpm");
     }
 
     Toolchain { node, node_dir, npm, pnpm }
@@ -420,18 +393,9 @@ fn npm_global_dir(npm: &Path, sub: &str) -> Option<PathBuf> {
     Some(PathBuf::from(prefix))
 }
 
-/// cmd /c where pnpm.cmd（完整 PATH + PATHEXT 探测）
+/// 原生 PATH + PATHEXT 查找 pnpm.cmd（不 spawn cmd /c where）
 fn where_pnpm() -> Option<PathBuf> {
-    let out = crate::fsutil::hidden_command("cmd").args(["/c", "where", "pnpm.cmd"]).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let line = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
-    if line.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(line))
-    }
+    crate::fsutil::which("pnpm.cmd").or_else(|| crate::fsutil::which("pnpm"))
 }
 
 

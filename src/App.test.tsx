@@ -2594,6 +2594,55 @@ describe("官方桌面版 (desktop) 适配", () => {
     });
   });
 
+  it("未检测到官方客户端时：可手动指定额外扫描目录并清除，自动检测仍保留", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    let manualDir: string | null = null;
+    const status = () =>
+      manualDir
+        ? {
+            running: false,
+            pid: null,
+            exePath: "D:\\Apps\\DeepSeek Harness\\DeepSeek Harness.exe",
+            version: "0.3.0-rc.2",
+            manualDir,
+          }
+        : { running: false, pid: null, exePath: null, manualDir: null };
+    mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "list_all_profiles") return Promise.resolve([]);
+      if (cmd === "get_official_desktop_status_cmd") return Promise.resolve(status());
+      if (cmd === "set_official_desktop_dir_cmd") {
+        const dir = (args as { dir?: string | null } | undefined)?.dir;
+        manualDir = dir ?? null;
+        return Promise.resolve(status());
+      }
+      return mockAllDefault(cmd);
+    });
+    vi.mocked(mockOpen).mockResolvedValueOnce("D:\\Apps\\DeepSeek Harness");
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 空状态说明强调“只是额外扫描目录，不是只扫描这里”
+    expect(await screen.findByText(/手动指定只是额外增加一个扫描目录/)).toBeInTheDocument();
+    const pickBtn = screen.getAllByRole("button", { name: /手动指定安装位置/ })[0];
+    await user.click(pickBtn);
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_desktop_dir_cmd", {
+        dir: "D:\\Apps\\DeepSeek Harness",
+      });
+    });
+    // 手动目录生效后扫描到客户端，左侧显示程序位置与额外扫描目录
+    expect(await screen.findByText("启动官方桌面")).toBeInTheDocument();
+    expect(screen.getAllByText("D:\\Apps\\DeepSeek Harness").length).toBeGreaterThan(0);
+
+    // 清除手动目录：传 null，自动检测照常工作
+    await user.click(screen.getByRole("button", { name: "清除" }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_desktop_dir_cmd", { dir: null });
+    });
+    expect(await screen.findByText("⬇ 未检测到官方桌面客户端")).toBeInTheDocument();
+  });
+
   it("未记录工作区时默认进入官方桌面端，并记住上次选择", async () => {
     localStorage.removeItem("dshpm-workspace-mode");
     mockInvoke.mockImplementation((cmd: string) => {
@@ -3084,6 +3133,44 @@ describe("官方自带插件（↔ 切换）", () => {
     // 官方视图不提供安装/更新/卸载
     expect(screen.queryByText("安装插件")).not.toBeInTheDocument();
     expect(screen.queryByText("卸载")).not.toBeInTheDocument();
+  });
+
+  it("官方桌面端默认停在已安装插件页：官方插件数量无需切换即正确显示", async () => {
+    localStorage.setItem("dshpm-workspace-mode", "desktop");
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_all_profiles") {
+        return Promise.resolve([
+          {
+            name: "desktop",
+            profilesDir: "C:\\Users\\test\\.dsh\\profiles",
+            path: "C:\\Users\\test\\.dsh\\profiles\\desktop",
+            pluginCount: 2,
+            dataSize: 1024,
+            modified: "2026-10-10",
+            hasPatch: true,
+            hasLock: true,
+            hasPackage: true,
+          },
+        ]);
+      }
+      if (cmd === "get_official_desktop_status_cmd") {
+        return Promise.resolve({
+          running: false,
+          pid: null,
+          exePath: "E:\\software\\DSHD\\DeepSeek Harness.exe",
+          version: "0.2.2-rc.5",
+        });
+      }
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    const officialTab = await screen.findByRole("tab", { name: /官方插件/ });
+    // 默认仍是「已安装插件」，但官方插件 Tab 的数量应已加载（mock 中 1 个组合包）
+    expect(screen.getByRole("tab", { name: /已安装插件/ })).toHaveAttribute("aria-selected", "true");
+    expect(officialTab).toHaveAttribute("aria-selected", "false");
+    await waitFor(() => {
+      expect(officialTab).toHaveTextContent("1");
+    });
   });
 
   it("默认显示已安装插件，切换后记住选择（重新打开仍保持）", async () => {

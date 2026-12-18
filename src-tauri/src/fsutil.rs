@@ -1,5 +1,6 @@
 //! 文件系统快捷操作：资源管理器打开、URL 打开、隐藏控制台子进程
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// 构造**后台**子进程命令：Windows 下带 CREATE_NO_WINDOW，不弹 cmd/PowerShell 黑框。
@@ -16,39 +17,132 @@ pub fn hidden_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     c
 }
 
-/// 在 Windows 资源管理器中打开指定路径。
-/// explorer.exe 是单实例进程（通常已有桌面外壳在运行），spawn 失败时明确报错，
-/// 避免"点了没反应"的静默失败。
+/// 原生 ShellExecuteW：不 spawn explorer / rundll32 子进程，降低安全软件行为拦截概率。
+#[cfg(windows)]
+fn shell_open(target: &str, params: Option<&str>) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    type HINSTANCE = *mut std::ffi::c_void;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lpOperation: *const u16,
+            lpFile: *const u16,
+            lpParameters: *const u16,
+            lpDirectory: *const u16,
+            nShowCmd: i32,
+        ) -> HINSTANCE;
+    }
+    let wide = |s: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let op = wide("open");
+    let file = wide(target);
+    let param = params.map(wide);
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            param.as_ref().map(|v| v.as_ptr()).unwrap_or(std::ptr::null()),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    // ShellExecuteW 返回值 > 32 表示成功
+    if (r as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("系统无法打开：{target}（错误码 {}）", r as isize))
+    }
+}
+
+/// 在 Windows 资源管理器中打开指定路径（原生 ShellExecuteW，无子进程）。
+/// 传入的是文件时打开其所在文件夹（避免 ShellExecute 直接运行 exe 文件）。
 pub fn open_in_explorer(path: &str) -> Result<(), String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("路径为空".to_string());
     }
-    if !std::path::Path::new(path).exists() {
+    let p = Path::new(path);
+    if !p.exists() {
         return Err(format!("路径不存在: {path}"));
     }
-    match hidden_command("explorer.exe").arg(path).spawn() {
-        Ok(_) => Ok(()),
-        Err(e) => Err(format!("无法打开资源管理器: {e}")),
-    }
+    let target: &Path = if p.is_file() {
+        p.parent().unwrap_or(p)
+    } else {
+        p
+    };
+    let target_s = target.to_string_lossy().to_string();
+    shell_open(&target_s, None).map_err(|e| format!("无法打开资源管理器: {e}"))
 }
 
-/// 使用默认浏览器打开 URL
-/// 注意：不能用 `explorer.exe <url>`——带查询参数/token 的 URL（如 dsh web 的
-/// http://127.0.0.1:3080/?token=...）会被 explorer 误判为文件路径而打开资源管理器。
-/// 改用 rundll32 url.dll,FileProtocolHandler（Windows 官方协议分发入口），
-/// 交给默认浏览器处理，且不会弹出 cmd 黑框。
+/// 使用默认浏览器打开 URL（原生 ShellExecuteW，无子进程）。
+/// 注意：不能用 `explorer.exe <url>`——带查询参数/token 的 URL 会被 explorer
+/// 误判为文件路径而打开资源管理器。
 pub fn open_url(url: &str) -> Result<(), String> {
     if url.is_empty() {
         return Err("URL 为空".to_string());
     }
-    match hidden_command("rundll32.exe")
-        .args(["url.dll", "FileProtocolHandler", url])
-        .spawn()
-    {
-        Ok(_) => Ok(()),
-        Err(e) => Err(format!("无法打开浏览器: {e}")),
+    shell_open(url, None).map_err(|e| format!("无法打开浏览器: {e}"))
+}
+
+fn pathext_list() -> Vec<String> {
+    let raw = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+    raw.split(';')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// 原生模拟 `where`：按 PATH + PATHEXT 查找可执行文件（不 spawn cmd）。
+pub fn which_all(name: &str) -> Vec<PathBuf> {
+    let name = name.trim().trim_matches('"');
+    if name.is_empty() {
+        return Vec::new();
     }
+    let p = Path::new(name);
+    // 带路径分隔符：直接按给定路径检查
+    if name.contains('\\') || name.contains('/') {
+        let mut cands = vec![p.to_path_buf()];
+        if p.extension().is_none() {
+            for ext in pathext_list() {
+                cands.push(PathBuf::from(format!("{name}{ext}")));
+            }
+        }
+        return cands.into_iter().filter(|x| x.is_file()).collect();
+    }
+    let exts: Vec<String> = if p.extension().is_some() {
+        vec![String::new()]
+    } else {
+        pathext_list()
+    };
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in std::env::split_paths(&path_env) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for ext in &exts {
+            let cand = dir.join(format!("{name}{ext}"));
+            if cand.is_file() {
+                let key = cand.to_string_lossy().to_lowercase();
+                if seen.insert(key) {
+                    out.push(cand);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// PATH 中第一个可执行文件（不 spawn cmd）。
+pub fn which(name: &str) -> Option<PathBuf> {
+    which_all(name).into_iter().next()
 }
 
 #[cfg(test)]

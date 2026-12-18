@@ -74,17 +74,11 @@ pub fn default_dsh_home() -> PathBuf {
         .join(".dsh")
 }
 
-/// 探测全局安装的 dsh CLI（where dsh）
+/// 探测全局安装的 dsh CLI（原生 PATH/PATHEXT 扫描，不 spawn cmd where）
 pub fn detect_global_cli() -> Option<DshEnv> {
-    let where_out = run_cmd("where dsh");
-    if !where_out.success {
-        return None;
-    }
-    let first_line = where_out.stdout.lines().next()?.trim().to_string();
-    if first_line.is_empty() {
-        return None;
-    }
-    let version = probe_version("dsh");
+    let bin = crate::fsutil::which("dsh")?;
+    let first_line = bin.to_string_lossy().to_string();
+    let version = probe_version(&first_line);
     let home = default_dsh_home();
     Some(DshEnv {
         id: "global".to_string(),

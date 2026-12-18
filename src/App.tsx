@@ -938,9 +938,8 @@ export default function App() {
     };
   }, [canOperateProfile, envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
 
-  // 加载官方自带插件（切到「官方」范围时才拉；官方组合包在本机 DSH 安装目录里）
+  // 加载官方自带插件（始终拉取：Tab 上的数量即使停留在「已安装插件」也要正确显示）
   useEffect(() => {
-    if (pluginScope !== "official") return;
     if (!canOperateProfile) {
       setOfficialPlugins([]);
       setOfficialError("");
@@ -982,7 +981,7 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [pluginScope, canOperateProfile, envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
+  }, [canOperateProfile, envArg, activeProfile, activeProfileDir, selectedProfilesDir, selectedInList, isDesktopProfile]);
 
   // 加载路径（随环境 × profile 变化：文件入口对准当前选中的 profile 目录）
   useEffect(() => {
@@ -1392,6 +1391,43 @@ export default function App() {
       setInfo("已停止官方桌面客户端");
       const st = await api.getOfficialDesktopStatus().catch(() => null);
       if (st) setOfficialDesktopStatus(st);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 手动添加官方桌面端「额外扫描目录」：只追加候选，仍保留自动检测（进程/注册表/默认路径）
+  const handlePickOfficialDesktopDir = async () => {
+    try {
+      const dir = await pickFolder("选择 DeepSeek Harness 安装目录（包含 DeepSeek Harness.exe）");
+      if (!dir) return;
+      setBusy(true);
+      setError("");
+      const st = await api.setOfficialDesktopDir(dir);
+      setOfficialDesktopStatus(st);
+      if (st.exePath) {
+        setInfo(`已检测到官方桌面端：${st.exePath}`);
+      } else {
+        setInfo(`已添加额外扫描目录：${dir}`);
+      }
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 清除手动扫描目录：自动检测（运行进程/注册表/默认路径）照常生效
+  const handleClearOfficialDesktopDir = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const st = await api.setOfficialDesktopDir(null);
+      setOfficialDesktopStatus(st);
+      setInfo("已清除手动扫描目录，仍会自动检测官方桌面端");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -2329,8 +2365,46 @@ export default function App() {
 
                 {officialDesktopStatus?.exePath && (
                   <div className="desktop-meta-row" title={officialDesktopStatus.exePath}>
-                    <span className="desktop-meta-label">程序位置</span>
+                    <div className="desktop-meta-head">
+                      <span className="desktop-meta-label">程序位置</span>
+                      {!officialDesktopStatus?.manualDir && (
+                        <button
+                          className="desktop-inline-btn"
+                          onClick={() => void handlePickOfficialDesktopDir()}
+                          disabled={busy}
+                          title="手动添加一个额外安装目录参与扫描（仍自动检测其他位置）"
+                        >
+                          手动指定
+                        </button>
+                      )}
+                    </div>
                     <span className="desktop-meta-val">{officialDesktopStatus.exePath}</span>
+                  </div>
+                )}
+                {officialDesktopStatus?.manualDir && (
+                  <div className="desktop-meta-row" title={officialDesktopStatus.manualDir}>
+                    <div className="desktop-meta-head">
+                      <span className="desktop-meta-label">额外扫描目录</span>
+                      <span className="desktop-inline-actions">
+                        <button
+                          className="desktop-inline-btn"
+                          onClick={() => void handlePickOfficialDesktopDir()}
+                          disabled={busy}
+                          title="更换手动添加的扫描目录"
+                        >
+                          更改
+                        </button>
+                        <button
+                          className="desktop-inline-btn"
+                          onClick={() => void handleClearOfficialDesktopDir()}
+                          disabled={busy}
+                          title="清除手动扫描目录（仍会自动检测进程、注册表和默认路径）"
+                        >
+                          清除
+                        </button>
+                      </span>
+                    </div>
+                    <span className="desktop-meta-val">{officialDesktopStatus.manualDir}</span>
                   </div>
                 )}
                 {desktopProfileDir && (
@@ -2342,17 +2416,27 @@ export default function App() {
 
                 <div className="desktop-actions">
                   {desktopMissing ? (
-                    <a
-                      className="btn primary desktop-btn"
-                      href={DESKTOP_DOWNLOAD_URL}
-                      onClick={(ev) => {
-                        ev.preventDefault();
-                        api.openUrl(DESKTOP_DOWNLOAD_URL).catch((x) => setError(String(x)));
-                      }}
-                      title="打开浏览器前往 DeepSeek Harness 官网下载"
-                    >
-                      <Icon name="download" /> 去官网下载
-                    </a>
+                    <>
+                      <a
+                        className="btn primary desktop-btn"
+                        href={DESKTOP_DOWNLOAD_URL}
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          api.openUrl(DESKTOP_DOWNLOAD_URL).catch((x) => setError(String(x)));
+                        }}
+                        title="打开浏览器前往 DeepSeek Harness 官网下载"
+                      >
+                        <Icon name="download" /> 去官网下载
+                      </a>
+                      <button
+                        className="btn desktop-btn"
+                        onClick={() => void handlePickOfficialDesktopDir()}
+                        disabled={busy}
+                        title="手动指定包含 DeepSeek Harness.exe 的安装目录；仅追加扫描，不影响自动检测"
+                      >
+                        <Icon name="folder" /> 手动指定安装位置
+                      </button>
+                    </>
                   ) : officialDesktopStatus?.running ? (
                     <button
                       className="btn danger desktop-btn"
@@ -2387,7 +2471,7 @@ export default function App() {
                   <Icon name="info" size={13} />
                   <span>
                     {desktopMissing
-                      ? "未检测到官方桌面客户端（DeepSeek Harness.exe）。请前往官网下载安装，安装后切回本页即可管理 desktop 插件。"
+                      ? "未检测到官方桌面客户端（DeepSeek Harness.exe）。可前往官网下载安装；如果已装在非默认位置，点击「手动指定安装位置」把它添加为额外扫描目录。"
                       : officialDesktopStatus?.running
                         ? "官方桌面端正在运行中。在此添加、卸载或切换插件开关，桌面端将通过文件监听（HMR）在线热重载，无需重启！"
                         : officialDesktopStatus?.exePath
@@ -2866,6 +2950,37 @@ export default function App() {
                   {DESKTOP_DOWNLOAD_URL}
                 </a>{" "}
                 （点击可打开浏览器跳转）去官网下载
+              </div>
+              <div className="fc-desc">
+                如果已安装但不在默认位置（或自动检测被安全软件拦截），可手动添加一个额外的扫描目录：
+              </div>
+              <div className="fc-actions">
+                <button
+                  className="btn"
+                  onClick={() => void handlePickOfficialDesktopDir()}
+                  disabled={busy}
+                  title="选择包含 DeepSeek Harness.exe 的安装目录"
+                >
+                  <Icon name="folder" /> 手动指定安装位置
+                </button>
+                {officialDesktopStatus?.manualDir && (
+                  <button
+                    className="btn"
+                    onClick={() => void handleClearOfficialDesktopDir()}
+                    disabled={busy}
+                    title="清除手动扫描目录，仍自动检测其他位置"
+                  >
+                    清除手动目录
+                  </button>
+                )}
+              </div>
+              {officialDesktopStatus?.manualDir && (
+                <div className="fc-desc" title={officialDesktopStatus.manualDir}>
+                  当前手动目录：{officialDesktopStatus.manualDir}
+                </div>
+              )}
+              <div className="fc-desc">
+                手动指定只是额外增加一个扫描目录，不是只扫描这里：仍会自动检测运行进程、注册表和默认安装位置。
               </div>
             </div>
           ) : !canOperateProfile ? (

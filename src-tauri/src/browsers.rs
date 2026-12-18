@@ -28,7 +28,8 @@ fn icon_cache_dir() -> std::path::PathBuf {
     dir
 }
 
-/// 从 exe 抽 32px 图标 → PNG data URL（磁盘缓存）。
+/// 读取本地图标缓存；没有缓存则返回空串（前端用 🌐 兜底）。
+/// 不再调用 PowerShell 抽图标（会被 360 等安全软件拦截/弹窗）。
 fn icon_data_url(exe: &str) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -38,28 +39,6 @@ fn icon_data_url(exe: &str) -> String {
     if let Ok(bytes) = std::fs::read(&cache) {
         if !bytes.is_empty() {
             return format!("data:image/png;base64,{}", base64_encode(&bytes));
-        }
-    }
-    // PowerShell：ExtractAssociatedIcon → PNG
-    let out = cache.to_string_lossy().replace('\'', "''");
-    let exe_q = exe.replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName System.Drawing; \
-         $i=[System.Drawing.Icon]::ExtractAssociatedIcon('{exe_q}'); \
-         if($i){{ $b=$i.ToBitmap(); $b.Save('{out}',[System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); $i.Dispose(); exit 0 }} else {{ exit 1 }}"
-    );
-    let ok = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        if let Ok(bytes) = std::fs::read(&cache) {
-            if !bytes.is_empty() {
-                return format!("data:image/png;base64,{}", base64_encode(&bytes));
-            }
         }
     }
     String::new()
@@ -88,52 +67,144 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// 注册表枚举浏览器客户端：返回 (显示名, exe 路径)。
-fn registry_browsers() -> Vec<(String, String)> {
-    let script = r#"
-$paths = @(
-  'HKLM:\SOFTWARE\Clients\StartMenuInternet',
-  'HKCU:\SOFTWARE\Clients\StartMenuInternet'
-)
-foreach ($root in $paths) {
-  if (-not (Test-Path $root)) { continue }
-  Get-ChildItem $root | ForEach-Object {
-    $name = (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).'(default)'
-    if (-not $name) { $name = $_.PSChildName }
-    $cmdKey = Join-Path $_.PSPath 'shell\open\command'
-    $cmd = (Get-ItemProperty -Path $cmdKey -ErrorAction SilentlyContinue).'(default)'
-    if ($cmd) {
-      # 命令可能带引号/参数："C:\...\chrome.exe" -- %1
-      if ($cmd -match '"([^"]+\.exe)"') { $exe = $Matches[1] }
-      elseif ($cmd -match '(\S+\.exe)') { $exe = $Matches[1] }
-      else { $exe = $null }
-      if ($exe -and (Test-Path $exe)) { Write-Output ($name + "`t" + $exe) }
+/// 从注册表命令字符串中解析 exe 路径（支持带引号/不带引号 + 参数）。
+fn exe_from_command(cmd: &str) -> Option<String> {
+    let s = cmd.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            let p = &rest[..end];
+            if p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file() {
+                return Some(p.to_string());
+            }
+        }
     }
-  }
+    for tok in s.split_whitespace() {
+        let t = tok.trim_matches('"').trim_end_matches(',');
+        if t.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(t).is_file() {
+            return Some(t.to_string());
+        }
+    }
+    None
 }
-"#;
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output();
+
+#[cfg(windows)]
+mod reg {
+    use super::*;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY};
+    use winreg::RegKey;
+
+    fn get_str(root: winreg::HKEY, path: &str, flags: u32, value: &str) -> Option<String> {
+        let key = RegKey::predef(root)
+            .open_subkey_with_flags(path, KEY_READ | flags)
+            .ok()?;
+        let s: String = key.get_value(value).ok()?;
+        let t = s.trim().trim_matches('\0').trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
+    }
+
+    /// 原生注册表枚举浏览器客户端（HKLM/HKCU StartMenuInternet + WOW6432Node）。
+    pub fn registry_browsers() -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let roots: [(winreg::HKEY, &str, u32); 3] = [
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Clients\StartMenuInternet", 0),
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Clients\StartMenuInternet", KEY_WOW64_32KEY),
+            (HKEY_CURRENT_USER, r"SOFTWARE\Clients\StartMenuInternet", 0),
+        ];
+        for (root, base, flags) in roots {
+            let Ok(key) = RegKey::predef(root).open_subkey_with_flags(base, KEY_READ | flags) else {
+                continue;
+            };
+            for sub in key.enum_keys().flatten() {
+                let Ok(client) = key.open_subkey_with_flags(&sub, KEY_READ | flags) else {
+                    continue;
+                };
+                let name = client
+                    .get_value::<String, _>("")
+                    .ok()
+                    .map(|s| s.trim().trim_matches('\0').to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| sub.clone());
+                let cmd = client
+                    .open_subkey_with_flags(r"shell\open\command", KEY_READ | flags)
+                    .ok()
+                    .and_then(|c| c.get_value::<String, _>("").ok());
+                if let Some(exe) = cmd.as_deref().and_then(exe_from_command) {
+                    let k = exe.to_lowercase();
+                    if seen.insert(k) {
+                        out.push((name, exe));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 系统默认浏览器 ProgId（UserChoice）。
+    pub fn default_prog_id() -> Option<String> {
+        get_str(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice",
+            0,
+            "ProgId",
+        )
+    }
+
+    /// 默认浏览器显示名。
+    pub fn default_browser_name() -> Option<String> {
+        let prog = default_prog_id()?;
+        let cls = format!(r"SOFTWARE\Classes\{prog}");
+        for (root, flags) in [(HKEY_CURRENT_USER, 0), (HKEY_LOCAL_MACHINE, 0)] {
+            if let Some(n) = get_str(root, &cls, flags, "") {
+                return Some(n);
+            }
+            if let Some(n) = get_str(root, &format!(r"{cls}\Application"), flags, "ApplicationName") {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    /// 默认浏览器 exe 路径（用于查图标缓存）。
+    pub fn default_browser_exe() -> Option<String> {
+        let prog = default_prog_id()?;
+        let cmd_key = format!(r"SOFTWARE\Classes\{prog}\shell\open\command");
+        for (root, flags) in [(HKEY_LOCAL_MACHINE, 0), (HKEY_CURRENT_USER, 0)] {
+            if let Some(cmd) = get_str(root, &cmd_key, flags, "") {
+                if let Some(exe) = exe_from_command(&cmd) {
+                    return Some(exe);
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(not(windows))]
+mod reg {
+    pub fn registry_browsers() -> Vec<(String, String)> {
+        Vec::new()
+    }
+    pub fn default_browser_name() -> Option<String> {
+        None
+    }
+    pub fn default_browser_exe() -> Option<String> {
+        None
+    }
+}
+
+/// 注册表枚举浏览器客户端：返回 (显示名, exe 路径)。原生读取，不依赖 PowerShell。
+fn registry_browsers() -> Vec<(String, String)> {
     let mut seen = std::collections::HashSet::new();
     let mut list = Vec::new();
-    if let Ok(o) = out {
-        for line in String::from_utf8_lossy(&o.stdout).lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let mut parts = line.splitn(2, '\t');
-            let (name, exe) = match (parts.next(), parts.next()) {
-                (Some(n), Some(e)) if !n.trim().is_empty() && !e.trim().is_empty() => {
-                    (n.trim().to_string(), e.trim().to_string())
-                }
-                _ => continue,
-            };
-            let key = exe.to_lowercase();
-            if seen.insert(key) {
-                list.push((name, exe));
-            }
+    for (name, exe) in reg::registry_browsers() {
+        let key = exe.to_lowercase();
+        if seen.insert(key) {
+            list.push((name, exe));
         }
     }
     // 常见浏览器兜底（注册表缺失时）
@@ -158,29 +229,9 @@ foreach ($root in $paths) {
     list
 }
 
-/// 系统默认浏览器显示名（注册表 UserChoice）。
+/// 系统默认浏览器显示名（原生读取注册表 UserChoice）。
 fn default_browser_name() -> Option<String> {
-    let script = r#"
-$progId = (Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice' -ErrorAction SilentlyContinue).ProgId
-if ($progId) {
-  $k = "HKLM:\SOFTWARE\Classes\$progId"
-  $name = (Get-ItemProperty $k -ErrorAction SilentlyContinue).'(default)'
-  if (-not $name) {
-    $name = (Get-ItemProperty "$k\Application" -ErrorAction SilentlyContinue).ApplicationName
-  }
-  if ($name) { Write-Output $name }
-}
-"#;
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .ok()?;
-    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    reg::default_browser_name()
 }
 
 /// 枚举浏览器：第一项固定为「默认浏览器」，其后是已安装浏览器（带图标）。
@@ -206,30 +257,15 @@ pub fn list_browsers() -> Vec<BrowserInfo> {
     result
 }
 
-/// 默认浏览器项的图标：用系统默认浏览器 exe 抽取，失败给空。
+/// 默认浏览器项的图标：优先读本地缓存（不调用 PowerShell）。
 fn default_browser_icon() -> String {
-    let script = r#"
-$progId = (Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice' -ErrorAction SilentlyContinue).ProgId
-if ($progId) {
-  $cmd = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\$progId\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
-  if (-not $cmd) { $cmd = (Get-ItemProperty "HKCU:\SOFTWARE\Classes\$progId\shell\open\command" -ErrorAction SilentlyContinue).'(default)' }
-  if ($cmd -match '"([^"]+\.exe)"') { Write-Output $Matches[1] }
-  elseif ($cmd -match '(\S+\.exe)') { Write-Output $Matches[1] }
-}
-"#;
-    let out = crate::fsutil::hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output();
-    if let Ok(o) = out {
-        let exe = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        if !exe.is_empty() {
-            return icon_data_url(&exe);
-        }
+    match reg::default_browser_exe() {
+        Some(exe) => icon_data_url(&exe),
+        None => String::new(),
     }
-    String::new()
 }
 
-/// 用指定浏览器打开 URL；exe 为空 → 系统默认（rundll32 协议分发）。
+/// 用指定浏览器打开 URL；exe 为空 → 系统默认（ShellExecuteW 协议分发）。
 pub fn open_url_with(exe_path: &str, url: &str) -> Result<(), String> {
     if url.is_empty() {
         return Err("URL 为空".to_string());
@@ -282,9 +318,17 @@ mod tests {
 
     #[test]
     fn icon_data_url_returns_png_or_empty() {
-        // 对真实 exe（powershell）抽图标：Windows 上应能拿到 PNG data URL
+        // 仅读本地图标缓存，不调用 PowerShell
         let icon = icon_data_url("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
         assert!(icon.is_empty() || icon.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn parses_browser_exe_from_command() {
+        assert!(exe_from_command("\"C:\\no-such\\chrome.exe\" -- %1").is_none());
+        let me = std::env::current_exe().unwrap();
+        let cmd = format!("\"{}\" --flag", me.display());
+        assert_eq!(exe_from_command(&cmd).as_deref(), Some(me.to_string_lossy().as_ref()));
     }
 
     /// 系统测试：真实浏览器经 open_url_with 访问本地端口（会打开一个标签页）。
@@ -315,10 +359,10 @@ mod tests {
             .iter()
             .find(|x| !x.exe_path.is_empty())
             .expect("本机应探测到至少一个已安装浏览器");
-        // 图标必须成功抽出为 PNG data URL（验证 ExtractAssociatedIcon + base64 链路）
+        // 图标读本地缓存（不调用 PowerShell），为空时前端用 🌐 兜底
         assert!(
-            b.icon.starts_with("data:image/png;base64,"),
-            "浏览器图标应为 PNG data URL, icon={}",
+            b.icon.is_empty() || b.icon.starts_with("data:image/png;base64,"),
+            "浏览器图标应为 PNG data URL 或空, icon={}",
             b.icon
         );
         let url = format!("http://127.0.0.1:{port}/dshpm-sys-test");
@@ -329,7 +373,7 @@ mod tests {
         assert!(req.contains("dshpm-sys-test"), "浏览器请求应命中测试路径, req={req}");
     }
 
-    /// 系统测试：exe 为空走系统默认浏览器（rundll32 协议分发），同样应访问本地端口。
+    /// 系统测试：exe 为空走系统默认浏览器（ShellExecuteW 协议分发），同样应访问本地端口。
     #[test]
     #[ignore = "系统测试：真实拉起默认浏览器标签页，按需单独运行"]
     fn system_default_browser_hits_local_server() {

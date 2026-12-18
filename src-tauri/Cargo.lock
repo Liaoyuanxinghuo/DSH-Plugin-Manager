@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-manager"
-version = "0.3.47"
+version = "0.3.50"
 dependencies = [
  "dirs 6.0.0",
  "hmac",
@@ -751,6 +751,8 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "thiserror 2.0.21",
+ "windows",
+ "winreg",
  "zip",
  "zstd",
 ]

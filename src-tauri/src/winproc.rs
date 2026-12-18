@@ -20,6 +20,7 @@ mod ffi {
 
     pub const TH32CS_SNAPPROCESS: DWORD = 0x0000_0002;
     pub const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
+    pub const PROCESS_TERMINATE: DWORD = 0x0001;
     pub const STILL_ACTIVE: DWORD = 259;
     pub const INVALID_HANDLE_VALUE: isize = -1;
 
@@ -55,6 +56,19 @@ mod ffi {
             lpExeName: *mut u16,
             lpdwSize: *mut DWORD,
         ) -> BOOL;
+        pub fn TerminateProcess(hProcess: HANDLE, uExitCode: u32) -> BOOL;
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        /// ProcessCommandLineInformation = 60（Win8.1+）
+        pub fn NtQueryInformationProcess(
+            ProcessHandle: HANDLE,
+            ProcessInformationClass: u32,
+            ProcessInformation: *mut c_void,
+            ProcessInformationLength: u32,
+            ReturnLength: *mut u32,
+        ) -> i32;
     }
 }
 
@@ -186,6 +200,165 @@ pub fn image_path(_pid: u32) -> Option<String> {
     None
 }
 
+/// 进程命令行（NtQueryInformationProcess ProcessCommandLineInformation）。
+/// 替代 PowerShell/WMI 的 Get-CimInstance 查询，避免被 360 等安全软件拦截。
+#[cfg(windows)]
+pub fn command_line(pid: u32) -> Option<String> {
+    use ffi::*;
+    use std::ffi::c_void;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        // Vec<u64> 保证 8 字节对齐；ProcessCommandLineInformation 返回 UNICODE_STRING
+        let mut buf: Vec<u64> = vec![0; 8192]; // 64 KiB
+        let mut ret: u32 = 0;
+        let mut status = NtQueryInformationProcess(
+            h,
+            60,
+            buf.as_mut_ptr() as *mut c_void,
+            (buf.len() * 8) as u32,
+            &mut ret,
+        );
+        if status < 0 && (ret as usize) > buf.len() * 8 {
+            let need_qwords = ((ret as usize) + 15) / 8 + 2;
+            buf.resize(need_qwords, 0);
+            status = NtQueryInformationProcess(
+                h,
+                60,
+                buf.as_mut_ptr() as *mut c_void,
+                (buf.len() * 8) as u32,
+                &mut ret,
+            );
+        }
+        CloseHandle(h);
+        if status < 0 {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8);
+        let len = u16::from_ne_bytes([bytes[0], bytes[1]]) as usize;
+        if len == 0 || len > 32768 {
+            return None;
+        }
+        let ptr_off = if cfg!(target_pointer_width = "64") { 8 } else { 4 };
+        let ptr_size = std::mem::size_of::<usize>();
+        let mut ptr_bytes = [0u8; std::mem::size_of::<usize>()];
+        ptr_bytes.copy_from_slice(&bytes[ptr_off..ptr_off + ptr_size]);
+        let str_ptr = usize::from_ne_bytes(ptr_bytes) as *const u16;
+        if str_ptr.is_null() {
+            return None;
+        }
+        let base = bytes.as_ptr() as usize;
+        let end = base + bytes.len();
+        let sp = str_ptr as usize;
+        if sp < base || sp + len > end {
+            return None;
+        }
+        let slice = std::slice::from_raw_parts(str_ptr, len / 2);
+        Some(String::from_utf16_lossy(slice))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn command_line(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn terminate_pid(pid: u32) -> Result<(), String> {
+    use ffi::*;
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return if is_pid_alive(pid) {
+                Err("无法打开进程（权限不足）".to_string())
+            } else {
+                Ok(())
+            };
+        }
+        let ok = TerminateProcess(h, 1);
+        CloseHandle(h);
+        if ok != 0 || !is_pid_alive(pid) {
+            Ok(())
+        } else {
+            Err("TerminateProcess 失败".to_string())
+        }
+    }
+}
+
+/// 原生终止进程树（先子进程后父进程），替代 taskkill /T /F，不 spawn 子进程。
+#[cfg(windows)]
+pub fn kill_tree(pid: u32) -> Result<(), String> {
+    let procs = snapshot();
+    let mut to_kill: Vec<u32> = vec![pid];
+    let mut i = 0;
+    while i < to_kill.len() {
+        let parent = to_kill[i];
+        for p in &procs {
+            if p.ppid == parent && p.pid != 0 && p.pid != parent && !to_kill.contains(&p.pid) {
+                to_kill.push(p.pid);
+            }
+        }
+        i += 1;
+    }
+    // 从叶子往根杀，避免子进程失去父进程后仍存活
+    for &p in to_kill.iter().skip(1).rev() {
+        let _ = terminate_pid(p);
+    }
+    let root_res = terminate_pid(pid);
+    for _ in 0..24 {
+        if !is_pid_alive(pid) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    if !is_pid_alive(pid) {
+        Ok(())
+    } else {
+        Err(root_res.err().unwrap_or_else(|| "进程拒绝终止（可能需要管理员权限）".to_string()))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn kill_tree(_pid: u32) -> Result<(), String> {
+    Err("仅支持 Windows".to_string())
+}
+
+/// 按映像名终止所有同名进程及其子树（替代 taskkill /IM ... /T /F）。
+#[cfg(windows)]
+pub fn kill_by_name(image_name: &str) -> Result<(), String> {
+    let pids: Vec<u32> = snapshot()
+        .into_iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(image_name))
+        .map(|p| p.pid)
+        .collect();
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let mut last_err: Option<String> = None;
+    for pid in &pids {
+        if let Err(e) = kill_tree(*pid) {
+            last_err = Some(e);
+        }
+    }
+    for _ in 0..12 {
+        let left = snapshot()
+            .into_iter()
+            .any(|p| p.name.eq_ignore_ascii_case(image_name));
+        if !left {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(last_err.unwrap_or_else(|| format!("无法终止 {image_name}（可能需要管理员权限）")))
+}
+
+#[cfg(not(windows))]
+pub fn kill_by_name(_image_name: &str) -> Result<(), String> {
+    Err("仅支持 Windows".to_string())
+}
+
 /// 映像文件名（不含目录，小写）。用于 PID 复用校验。
 pub fn image_name(pid: u32) -> Option<String> {
     image_path(pid).map(|p| {
@@ -213,6 +386,33 @@ mod tests {
         // 0xFFFF_FFFF 不是合法 PID（Windows 最大 PID 远小于此）
         assert!(!is_pid_alive(u32::MAX - 1));
         assert!(!alive_pids(&[u32::MAX - 1]).contains(&(u32::MAX - 1)));
+    }
+
+    #[test]
+    fn kill_tree_stops_spawned_process() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut child = std::process::Command::new("cmd")
+                .args(["/C", "ping", "-n", "30", "127.0.0.1"])
+                .creation_flags(0x0800_0000)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn dummy process");
+            let pid = child.id();
+            kill_tree(pid).expect("kill_tree 应成功");
+            assert!(!is_pid_alive(pid), "进程树根进程应已退出");
+            let _ = child.wait();
+        }
+    }
+
+    #[test]
+    fn command_line_reads_current_process() {
+        let pid = std::process::id();
+        let cmd = command_line(pid);
+        assert!(cmd.is_some(), "应能读取当前进程命令行");
+        assert!(!cmd.unwrap().is_empty());
     }
 
     #[test]

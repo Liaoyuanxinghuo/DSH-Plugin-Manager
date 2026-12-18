@@ -27,6 +27,8 @@ pub struct Settings {
     pub launch_on_boot: bool,
     /// 软件每次启动后自动启动当前选中的 Profile
     pub auto_start_profile: bool,
+    /// 用户手动添加的官方桌面端额外扫描目录（空 = 不追加；自动检测始终保留）
+    pub official_desktop_dir: String,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
             dsh_install_sizes: std::collections::HashMap::new(),
             launch_on_boot: false,
             auto_start_profile: false,
+            official_desktop_dir: String::new(),
         }
     }
 }
@@ -217,6 +220,7 @@ mod tests {
         let raw = serde_json::to_string(&s).unwrap();
         assert!(raw.contains("\"npmRegistry\""));
         assert!(raw.contains("\"dshDownloadDir\""));
+        assert!(raw.contains("\"officialDesktopDir\""));
         assert!(!raw.contains("npm_registry"));
     }
 }
