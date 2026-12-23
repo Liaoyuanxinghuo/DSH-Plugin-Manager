@@ -40,6 +40,8 @@ export interface PluginInfo {
   compatible: boolean | null;
   incompatibleReason: string | null;
   isDisabled: boolean;
+  /** 清单中有记录，但 node_modules 中找不到实际包文件 */
+  filesMissing?: boolean;
 }
 
 /** 官方自带插件视图的一条记录：组合包头（kind=bundle）或插件行（kind=row） */
@@ -59,6 +61,8 @@ export interface OfficialPluginInfo {
   bundleEnabled: boolean;
   /** 组合包头：是否为不可停用的基础组合包 */
   locked: boolean;
+  /** 组合包在 dsh.profile.bundles 中有记录，但本机找不到包文件 */
+  filesMissing?: boolean;
 }
 
 // ===== M3 插件管理 =====

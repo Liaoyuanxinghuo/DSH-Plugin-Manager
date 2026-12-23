@@ -675,6 +675,72 @@ fn get_env_inner(state: &State<'_, AppState>, env_id: &str) -> Result<DshEnv, St
         .ok_or_else(|| format!("环境不存在: {env_id}"))
 }
 
+/// 包的实际文件是否存在：profile 自身 node_modules 或上级 profiles 根 node_modules（提升布局）
+fn plugin_files_present(profile_dir: &std::path::Path, name: &str) -> bool {
+    let root_has = |root: &std::path::Path| {
+        root.join("node_modules")
+            .join(name)
+            .join("package.json")
+            .is_file()
+    };
+    if root_has(profile_dir) {
+        return true;
+    }
+    profile_dir.parent().map(root_has).unwrap_or(false)
+}
+
+/// 组装「已安装插件」列表：
+/// - dependencies：包在硬盘上的声明（决定展示的版本 spec）
+/// - dsh.profile.bundles：加载清单（只写进 bundles、没写进 dependencies 的第三方组合包也要扫到）
+/// - 同时按实际文件标记 filesMissing，避免「清单里有、文件已删」时完全看不见或状态失真
+fn collect_profile_plugins(
+    profile_dir: &std::path::Path,
+    pkg: &crate::models::ProfilePackage,
+    patch_content: &str,
+    service_map: &HashMap<String, String>,
+) -> Vec<PluginInfo> {
+    let mut declared: std::collections::BTreeMap<String, String> = pkg
+        .dependencies
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for b in &pkg.bundles {
+        // 官方自带组合包由「官方插件」视图管理，不混进已安装第三方插件列表
+        if b.starts_with("@deepseek-ai/") {
+            continue;
+        }
+        declared
+            .entry(b.clone())
+            .or_insert_with(|| "仅 bundles 清单".to_string());
+    }
+    let mut plugins: Vec<PluginInfo> = declared
+        .into_iter()
+        .map(|(name, spec)| {
+            let is_bundle = pkg.bundles.contains(&name);
+            // market 语义：unbundled（有 dsh.bundle 但不在 bundles）= 没加载 = 关；
+            // 行禁用用 some()（任一 insert 行禁用就算禁用），不用 all()
+            let unbundled = is_unbundled(profile_dir, &name, is_bundle);
+            let entries = service_entries_for_plugin(profile_dir, service_map, &name);
+            let rows_off = !entries.is_empty()
+                && entries
+                    .iter()
+                    .any(|(id, mod_name)| patchfile::is_plugin_disabled(patch_content, id, mod_name.as_deref()));
+            let is_disabled = unbundled || rows_off;
+            PluginInfo {
+                files_missing: !plugin_files_present(profile_dir, &name),
+                name,
+                spec,
+                is_bundle,
+                compatible: None,
+                incompatible_reason: None,
+                is_disabled,
+            }
+        })
+        .collect();
+    plugins.sort_by(|a, b| a.name.cmp(&b.name));
+    plugins
+}
+
 /// 读取 profile 的插件清单（含 dump-config，耗时）→ 阻塞线程池
 #[tauri::command]
 async fn list_plugins(
@@ -695,32 +761,7 @@ async fn list_plugins(
         // 官方语义：按「条目 id + 模块名称」匹配 disabled；服务 id 以包 bundle patch 为准
         let patch_content = std::fs::read_to_string(profile_dir.join("cordis.patch.yml")).unwrap_or_default();
         let service_map = load_service_map(&env, &profile);
-        let mut plugins: Vec<PluginInfo> = pkg
-            .dependencies
-            .into_iter()
-            .map(|(name, spec)| {
-                let is_bundle = pkg.bundles.contains(&name);
-                // market 语义：unbundled（有 dsh.bundle 但不在 bundles）= 没加载 = 关；
-                // 行禁用用 some()（任一 insert 行禁用就算禁用），不用 all()
-                let unbundled = is_unbundled(&profile_dir, &name, is_bundle);
-                let entries = service_entries_for_plugin(&profile_dir, &service_map, &name);
-                let rows_off = !entries.is_empty()
-                    && entries
-                        .iter()
-                        .any(|(id, mod_name)| patchfile::is_plugin_disabled(&patch_content, id, mod_name.as_deref()));
-                let is_disabled = unbundled || rows_off;
-                PluginInfo {
-                    name,
-                    spec,
-                    is_bundle,
-                    compatible: None,
-                    incompatible_reason: None,
-                    is_disabled,
-                }
-            })
-            .collect();
-        plugins.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(plugins)
+        Ok(collect_profile_plugins(&profile_dir, &pkg, &patch_content, &service_map))
     })
     .await
     .map_err(|e| format!("加载插件列表失败: {e}"))?
@@ -993,18 +1034,46 @@ async fn set_plugin_enabled_cmd(
                 "「{package_name}」是基础组合包，停用会导致 profile 无法启动，已拒绝"
             ));
         }
+        // 实际文件缺失（清单里有、node_modules 里已删）：
+        // 不能写启用状态/行级 patch；停用时只清理 dsh.profile.bundles 里的残留条目。
+        if !plugin_files_present(&profile_dir, &package_name) {
+            if enabled {
+                return Err(format!(
+                    "插件「{package_name}」的文件缺失，无法启用；请重新安装或卸载清理"
+                ));
+            }
+            let removed = profile_io::remove_bundle_from_manifest(&profile_dir, &package_name)?;
+            if !removed {
+                return Err(format!(
+                    "插件「{package_name}」的文件缺失，无可清理的启用条目；请重新安装或卸载清理"
+                ));
+            }
+            let content = std::fs::read_to_string(profile_dir.join("cordis.patch.yml")).unwrap_or_default();
+            return Ok(patchfile::list_disabled_ids(&content));
+        }
         let patch_path = profile_dir.join("cordis.patch.yml");
         let service_map = load_service_map(&env, &profile);
         let entries = service_entries_for_plugin(&profile_dir, &service_map, &package_name);
 
         // bundles 层开关决策（market #224/#147 stackToggle）
         let (foreign, carriers) = package_patch_roles(&profile_dir, &package_name);
-        let stack_toggle = should_toggle_bundle_layer(
+        let declares = declares_bundle(&profile_dir, &package_name);
+        let mut stack_toggle = should_toggle_bundle_layer(
             INBOX_BUNDLES.contains(&package_name.as_str()),
-            declares_bundle(&profile_dir, &package_name),
+            declares,
             foreign.is_empty(),
             !carriers.is_empty(),
         );
+        // 清单异常：包没有声明 dsh.bundle 却被写进了 dsh.profile.bundles（或仅 bundles 清单扫到的条目）。
+        // 停用时允许把它从启用清单摘掉，避免残留条目永远清不掉。
+        if !enabled && !declares && !INBOX_BUNDLES.contains(&package_name.as_str()) {
+            let listed = scanner::read_profile_package_full(&profile_dir)
+                .map(|p| p.bundles.iter().any(|b| b == &package_name))
+                .unwrap_or(false);
+            if listed {
+                stack_toggle = true;
+            }
+        }
 
         // 1) patch 行层（market `rowBlock` 格式）
         let orig_patch = std::fs::read_to_string(&patch_path).unwrap_or_default();
@@ -4322,6 +4391,58 @@ mod tests {
         assert!(!is_valid_npm_name(".hidden"));
         assert!(!is_valid_npm_name("_private"));
         assert!(!is_valid_npm_name("@scope/"));
+    }
+
+    #[test]
+    fn collect_profile_plugins_scans_bundles_only_and_marks_missing_files() {
+        use std::collections::HashMap;
+        let root = std::env::temp_dir().join(format!(
+            "dshpm-plugins-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let profile = root.join("profiles").join("web");
+        std::fs::create_dir_all(&profile).unwrap();
+        // 实际存在的插件
+        let present_dir = profile.join("node_modules").join("present-plugin");
+        std::fs::create_dir_all(&present_dir).unwrap();
+        std::fs::write(
+            present_dir.join("package.json"),
+            r#"{"name":"present-plugin"}"#,
+        )
+        .unwrap();
+
+        let mut deps = HashMap::new();
+        deps.insert("present-plugin".to_string(), "1.0.0".to_string());
+        deps.insert("deleted-dep".to_string(), "2.0.0".to_string());
+        let pkg = crate::models::ProfilePackage {
+            name: "p".into(),
+            dependencies: deps,
+            bundles: vec![
+                "present-plugin".into(),
+                "@local/ghost-bundle".into(),
+                "@deepseek-ai/dsh-base".into(),
+            ],
+        };
+        let plugins = collect_profile_plugins(&profile, &pkg, "", &HashMap::new());
+        let by_name = |n: &str| plugins.iter().find(|p| p.name == n);
+        let present = by_name("present-plugin").unwrap();
+        assert!(present.is_bundle && !present.files_missing);
+        let ghost = by_name("@local/ghost-bundle")
+            .expect("只写在 dsh.profile.bundles 的条目也应被扫到");
+        assert!(ghost.is_bundle);
+        assert!(ghost.files_missing, "文件被删应标记 filesMissing");
+        assert_eq!(ghost.spec, "仅 bundles 清单");
+        let deleted = by_name("deleted-dep").unwrap();
+        assert!(deleted.files_missing, "dependencies 有但文件缺失也应标记");
+        assert!(
+            by_name("@deepseek-ai/dsh-base").is_none(),
+            "官方组合包不混进已安装第三方插件列表"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

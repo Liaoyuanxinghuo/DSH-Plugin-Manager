@@ -92,6 +92,8 @@ pub struct PluginInfo {
     pub incompatible_reason: Option<String>,
     /// 是否在 cordis.patch.yml 中被禁用
     pub is_disabled: bool,
+    /// package.json 有记录（dependencies 或 dsh.profile.bundles），但 node_modules 中找不到实际包文件
+    pub files_missing: bool,
 }
 
 /// 插件更新信息

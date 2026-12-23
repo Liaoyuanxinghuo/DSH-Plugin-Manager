@@ -3432,3 +3432,72 @@ describe("重命名 Profile", () => {
     expect(screen.queryByTitle(/重命名 profile「desktop」/)).not.toBeInTheDocument();
   });
 });
+
+describe("bundles 残留条目与文件缺失扫描", () => {
+  it("已安装插件：清单里有但文件已删的条目仍显示并标记「文件缺失」", async () => {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_plugins") {
+        return Promise.resolve([
+          {
+            name: "@local/ghost-bundle",
+            spec: "仅 bundles 清单",
+            isBundle: true,
+            compatible: null,
+            incompatibleReason: null,
+            isDisabled: false,
+            filesMissing: true,
+          },
+        ]);
+      }
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    expect(await screen.findByText("@local/ghost-bundle")).toBeInTheDocument();
+    expect(screen.getByText("仅 bundles 清单")).toBeInTheDocument();
+    expect(screen.getByText("文件缺失")).toBeInTheDocument();
+  });
+
+  it("官方插件：bundles 有记录但组合包文件缺失时仍可扫到，并可确认移除残留条目", async () => {
+    const user = userEvent.setup();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_official_plugins") {
+        return Promise.resolve([
+          ...mockOfficialPlugins,
+          {
+            id: "@deepseek-ai/dsh-ghost-bundle",
+            name: "dsh-ghost-bundle",
+            bundle: "@deepseek-ai/dsh-ghost-bundle",
+            disabled: false,
+            builtinDisabled: false,
+            kind: "bundle",
+            bundleEnabled: true,
+            locked: false,
+            filesMissing: true,
+          },
+        ]);
+      }
+      if (cmd === "set_official_bundle_enabled_cmd") return Promise.resolve(null);
+      return mockAllDefault(cmd);
+    });
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("@michengai/dsh-codex-ui")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("tab", { name: /官方插件/ }));
+    expect(await screen.findByText("dsh-ghost-bundle")).toBeInTheDocument();
+    expect(screen.getByText("文件缺失")).toBeInTheDocument();
+    expect(screen.getByText(/组合包文件缺失，无法读取插件行/)).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "启停官方组合包 dsh-ghost-bundle" }));
+    expect(await screen.findByText(/移除缺失组合包「dsh-ghost-bundle」的残留条目/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "确认移除" }));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_official_bundle_enabled_cmd", {
+        envId: "global",
+        profile: "web",
+        profilesDirStr: "C:\\Users\\test\\.dsh\\profiles",
+        bundle: "@deepseek-ai/dsh-ghost-bundle",
+        enabled: false,
+      });
+    });
+  });
+});

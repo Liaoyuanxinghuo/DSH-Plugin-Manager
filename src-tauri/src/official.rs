@@ -103,6 +103,8 @@ pub struct OfficialPluginInfo {
     pub bundle_enabled: bool,
     /// 组合包头：是否为不可停用的基础组合包
     pub locked: bool,
+    /// 组合包在 dsh.profile.bundles 中有记录，但本机找不到包文件（残留 / 已被删除）
+    pub files_missing: bool,
 }
 
 /// 官方组合包来源
@@ -110,6 +112,8 @@ pub struct OfficialPluginInfo {
 enum Source {
     Dir(PathBuf),
     Asar(PathBuf),
+    /// 仅存在于 dsh.profile.bundles 的残留条目（本机找不到组合包本体）
+    Missing,
 }
 
 struct BundleEntry {
@@ -368,6 +372,7 @@ fn bundle_patch_content(
             let rel = patch_rel(&json);
             a.read_text(&format!("{base}/{rel}"))
         }
+        Source::Missing => None,
     }
 }
 
@@ -376,7 +381,20 @@ pub fn list(env: &DshEnv, profile: &str, profile_dir: &Path) -> Result<Vec<Offic
     let pkg = crate::scanner::read_profile_package_full(profile_dir)
         .ok_or_else(|| "无法读取 profile 的 package.json".to_string())?;
     let patch = std::fs::read_to_string(profile_dir.join("cordis.patch.yml")).unwrap_or_default();
-    let bundles = available_bundles(env, profile, profile_dir);
+    let mut bundles = available_bundles(env, profile, profile_dir);
+
+    // 反向补齐：dsh.profile.bundles 里仍列着、但本机找不到文件的官方组合包也应被扫到，
+    // 让用户能看到残留条目并停用（从启用清单移除），而不是整包凭空消失。
+    let mut seen: HashSet<String> = bundles.iter().map(|b| b.name.clone()).collect();
+    for name in &pkg.bundles {
+        if name.starts_with("@deepseek-ai/") && seen.insert(name.clone()) {
+            bundles.push(BundleEntry {
+                name: name.clone(),
+                source: Source::Missing,
+            });
+        }
+    }
+    bundles.sort_by_key(|b| bundle_order(&b.name));
 
     if bundles.is_empty() {
         let has_official = pkg.bundles.iter().any(|b| b.starts_with("@deepseek-ai/"));
@@ -407,6 +425,7 @@ pub fn list(env: &DshEnv, profile: &str, profile_dir: &Path) -> Result<Vec<Offic
             kind: "bundle".to_string(),
             bundle_enabled: enabled,
             locked: is_inbox(&b.name),
+            files_missing: matches!(b.source, Source::Missing),
         });
         let Some(content) = bundle_patch_content(b, &mut asar_cache) else {
             continue;
@@ -425,6 +444,7 @@ pub fn list(env: &DshEnv, profile: &str, profile_dir: &Path) -> Result<Vec<Offic
                 kind: "row".to_string(),
                 bundle_enabled: enabled,
                 locked: is_protected(&module),
+                files_missing: false,
             });
         }
     }
@@ -520,8 +540,25 @@ pub fn set_bundle_enabled(
         return Err("组合包名不能为空".to_string());
     }
     let available = available_bundles(env, profile, profile_dir);
-    if !available.iter().any(|b| b.name == bundle) {
-        return Err(format!("未找到官方组合包「{bundle}」"));
+    let installed = available.iter().any(|b| b.name == bundle);
+    if !installed {
+        if enabled {
+            return Err(format!(
+                "未找到官方组合包「{bundle}」的文件（可能已被删除），无法启用"
+            ));
+        }
+        // 允许把 dsh.profile.bundles 中残留的官方组合包名移除（文件已缺失）
+        let configured = read_profile_package(profile_dir)
+            .ok()
+            .and_then(|j| {
+                j.pointer("/dsh/profile/bundles")
+                    .and_then(|b| b.as_array())
+                    .map(|arr| arr.iter().any(|v| v.as_str() == Some(bundle)))
+            })
+            .unwrap_or(false);
+        if !bundle.starts_with("@deepseek-ai/") || !configured {
+            return Err(format!("未找到官方组合包「{bundle}」"));
+        }
     }
     if is_inbox(bundle) && !enabled {
         return Err(format!(
@@ -844,6 +881,46 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert!(!bundles.contains(&"@deepseek-ai/dsh-experimental-bundle"));
+        let _ = std::fs::remove_dir_all(profile.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn stale_bundle_in_profile_bundles_is_scanned_and_can_be_removed() {
+        let (profile, env, _) = fixture("ghost-bundle");
+        // 模拟：dsh.profile.bundles 里还有记录，但本机官方组合包文件已删除
+        write(
+            &profile.join("package.json"),
+            r#"{"name":"dsh-profile-web","dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-ghost-bundle"]}}}"#,
+        );
+        let items = list(&env, "web", &profile).unwrap();
+        let ghost = bundle_item(&items, "@deepseek-ai/dsh-ghost-bundle");
+        assert!(ghost.files_missing, "残留组合包应被扫到并标记文件缺失");
+        assert!(ghost.bundle_enabled, "它在 bundles 清单里，应视为已启用");
+        assert!(!ghost.locked, "非基础组合包应允许停用/移除");
+        assert!(
+            rows(&items).iter().all(|r| r.bundle != "@deepseek-ai/dsh-ghost-bundle"),
+            "文件缺失的组合包不应有插件行"
+        );
+        // 尝试重新启用缺失组合包应报错
+        let err = set_bundle_enabled(&env, "web", &profile, "@deepseek-ai/dsh-ghost-bundle", true)
+            .unwrap_err();
+        assert!(err.contains("无法启用"), "{err}");
+        // 停用 = 从 dsh.profile.bundles 移除残留条目
+        set_bundle_enabled(&env, "web", &profile, "@deepseek-ai/dsh-ghost-bundle", false).unwrap();
+        let pkg = read_profile_package(&profile).unwrap();
+        let bundles: Vec<_> = pkg
+            .pointer("/dsh/profile/bundles")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!bundles.contains(&"@deepseek-ai/dsh-ghost-bundle"), "{bundles:?}");
+        let items2 = list(&env, "web", &profile).unwrap();
+        assert!(items2
+            .iter()
+            .all(|p| !(p.kind == "bundle" && p.id == "@deepseek-ai/dsh-ghost-bundle")));
         let _ = std::fs::remove_dir_all(profile.parent().unwrap().parent().unwrap());
     }
 

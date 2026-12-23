@@ -601,6 +601,36 @@ pub fn drop_from_manifest(profile_dir: &Path, name: &str) -> Result<bool, String
     Ok(true)
 }
 
+/// 只从 `dsh.profile.bundles` 移除指定条目（保留 dependencies）。
+/// 用于停用「文件已缺失」的残留组合包：它已无法被加载，只需从启用清单摘掉。
+pub fn remove_bundle_from_manifest(profile_dir: &Path, name: &str) -> Result<bool, String> {
+    let file = profile_dir.join("package.json");
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let raw = fs::read_to_string(&file).map_err(|e| format!("读取 package.json 失败: {e}"))?;
+    let mut pj: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("解析 package.json 失败: {e}"))?;
+    let Some(bundles) = pj
+        .get_mut("dsh")
+        .and_then(|d| d.get_mut("profile"))
+        .and_then(|p| p.get_mut("bundles"))
+        .and_then(|b| b.as_array_mut())
+    else {
+        return Ok(false);
+    };
+    let before = bundles.len();
+    bundles.retain(|v| v.as_str() != Some(name));
+    if bundles.len() == before {
+        return Ok(false);
+    }
+    let out = serde_json::to_string_pretty(&pj).map_err(|e| format!("序列化失败: {e}"))?;
+    let tmp = profile_dir.join("package.json.dshpm-tmp");
+    fs::write(&tmp, out + "\n").map_err(|e| format!("写入临时清单失败: {e}"))?;
+    fs::rename(&tmp, &file).map_err(|e| format!("替换 package.json 失败: {e}"))?;
+    Ok(true)
+}
+
 /// 确保指定 bundle 存在于 package.json 的 `dsh.profile.bundles` 中（去重追加）。
 /// 官方桌面版激活插件依赖此声明。返回是否有改动。
 pub fn ensure_bundle_in_manifest(profile_dir: &Path, name: &str) -> Result<bool, String> {
@@ -1059,6 +1089,27 @@ mod tests {
         let raw2 = fs::read_to_string(tmp.join("package.json")).unwrap();
         let v2: serde_json::Value = serde_json::from_str(&raw2).unwrap();
         assert_eq!(v2["dsh"]["profile"]["bundles"].as_array().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_remove_bundle_from_manifest_keeps_dependencies() {
+        let tmp = std::env::temp_dir().join(format!("dshpm-bundle-rem-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(
+            tmp.join("package.json"),
+            r#"{"name":"p","dependencies":{"ghost":"1.0.0"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","ghost"]}}}"#,
+        )
+        .unwrap();
+        assert!(remove_bundle_from_manifest(&tmp, "ghost").unwrap());
+        let raw = fs::read_to_string(tmp.join("package.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let b = v["dsh"]["profile"]["bundles"].as_array().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0], "@deepseek-ai/dsh-base");
+        assert_eq!(v["dependencies"]["ghost"], "1.0.0", "停用不应删除 dependencies");
+        assert!(!remove_bundle_from_manifest(&tmp, "ghost").unwrap());
         let _ = fs::remove_dir_all(&tmp);
     }
 

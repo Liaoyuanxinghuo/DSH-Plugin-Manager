@@ -303,6 +303,14 @@ function OfficialPluginList({
                     <span className="tag official">官方</span>
                     {bundle.locked && <span className="tag note">基础</span>}
                     {!bundle.bundleEnabled && <span className="tag off">未启用</span>}
+                    {bundle.filesMissing && (
+                      <span
+                        className="tag off"
+                        title="dsh.profile.bundles 中有记录，但安装目录中找不到该组合包文件（可能已被删除）"
+                      >
+                        文件缺失
+                      </span>
+                    )}
                   </div>
                   <div className="plugin-spec">{bundle.bundle}</div>
                 </div>
@@ -317,9 +325,11 @@ function OfficialPluginList({
                     title={
                       bundle.locked
                         ? "基础组合包，停用会导致 profile 无法启动"
-                        : bundle.bundleEnabled
-                          ? "停用整个组合包"
-                          : "启用整个组合包"
+                        : bundle.filesMissing
+                          ? "从 dsh.profile.bundles 移除该缺失组合包的残留条目"
+                          : bundle.bundleEnabled
+                            ? "停用整个组合包"
+                            : "启用整个组合包"
                     }
                   >
                     <span className="switch-knob" />
@@ -327,7 +337,11 @@ function OfficialPluginList({
                 </div>
               </div>
               {rows.length === 0 ? (
-                <div className="official-empty-rows">（该组合包没有可展示的插件行）</div>
+                <div className="official-empty-rows">
+                  {bundle.filesMissing
+                    ? "（组合包文件缺失，无法读取插件行；关闭右侧开关可从 dsh.profile.bundles 移除该残留条目）"
+                    : "（该组合包没有可展示的插件行）"}
+                </div>
               ) : (
                 <div className={`official-rows ${bundle.bundleEnabled ? "" : "off"}`}>
                   {rows.map((row) => (
@@ -1658,7 +1672,9 @@ export default function App() {
         setOfficialPlugins(list);
         setOfficialError("");
       }
-      pushToast(enabled ? `已启用官方组合包 ${bundle.name}` : `已停用官方组合包 ${bundle.name}`);
+      pushToast(enabled ? `已启用官方组合包 ${bundle.name}` : bundle.filesMissing
+                ? `已从启用清单移除缺失组合包 ${bundle.name}`
+                : `已停用官方组合包 ${bundle.name}`);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -3392,6 +3408,14 @@ export default function App() {
                               {p.name}
                               {p.isBundle && <span className="tag bundle">bundle</span>}
                               {p.isDisabled && <span className="tag off">已停用</span>}
+                              {p.filesMissing && (
+                                <span
+                                  className="tag off"
+                                  title="package.json 或 dsh.profile.bundles 中有记录，但 node_modules 中找不到实际包文件"
+                                >
+                                  文件缺失
+                                </span>
+                              )}
                             </div>
                             <div className="plugin-spec">
                               {p.spec}
@@ -3826,12 +3850,24 @@ export default function App() {
       {confirmOfficialBundleOff && (
         <div className="modal-mask" onClick={() => !busy && setConfirmOfficialBundleOff(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>停用官方组合包「{confirmOfficialBundleOff.name}」？</h3>
-            <p className="modal-hint">
-              将从当前 Profile 的 <code>dsh.profile.bundles</code> 移除
-              <code>{confirmOfficialBundleOff.bundle}</code>，其下所有插件行都会停止加载。
-              不改动 DSH 本体与已安装依赖，可随时回到「官方插件」视图重新启用。
-            </p>
+            <h3>
+              {confirmOfficialBundleOff.filesMissing
+                ? `移除缺失组合包「${confirmOfficialBundleOff.name}」的残留条目？`
+                : `停用官方组合包「${confirmOfficialBundleOff.name}」？`}
+            </h3>
+            {confirmOfficialBundleOff.filesMissing ? (
+              <p className="modal-hint">
+                该组合包在 <code>dsh.profile.bundles</code> 中有记录，但本机找不到它的文件
+                （可能已被删除，或当前 DSH 版本已不再包含）。
+                确认后会从启用清单移除该残留条目，不改动其他文件。
+              </p>
+            ) : (
+              <p className="modal-hint">
+                将从当前 Profile 的 <code>dsh.profile.bundles</code> 移除
+                <code>{confirmOfficialBundleOff.bundle}</code>，其下所有插件行都会停止加载。
+                不改动 DSH 本体与已安装依赖，可随时回到「官方插件」视图重新启用。
+              </p>
+            )}
             <div className="modal-actions">
               <button
                 className="btn"
@@ -3849,7 +3885,7 @@ export default function App() {
                 }}
                 disabled={busy}
               >
-                确认停用
+                {confirmOfficialBundleOff.filesMissing ? "确认移除" : "确认停用"}
               </button>
             </div>
           </div>
